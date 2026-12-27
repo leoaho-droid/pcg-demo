@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PCG demo 1</title>
+<meta name="claude:search" content="Golfin lähipelin testidemo puhelimelle. Asetat virtuaaliviheriön keskipisteen ja lähtöpisteen, lisäät neljä muuta reikää ja näet kunkin lipun paikan etu-, keski- tai takaosassa sekä vasemmalla tai oikealla. Lisäksi on pelinäkymä etäisyyksineen ja indeksitaulukko, joka näyttää kentän tasapainon. Tummat maanvärit, simuloitu tai GPS-paikka.">
+<style>
+:root{
+  /* Suunta: pelin ja luonnon varjossa, himmeät maanvärit; työkalu, ei esitys. */
+  --bg:#0b0f10; --kortti:#121a1b; --viiva:#24302f; --teksti:#dfe8e6; --himmea:#7f918e;
+  --haamu:#e1cd78; --vihrea:#5d8a55; --punainen:#d1514f; --fontti:"DejaVu Sans","Segoe UI",system-ui,sans-serif;
+  color-scheme:dark;
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--teksti);font-family:var(--fontti)}
+body{display:flex;justify-content:center}
+#app{width:100%;max-width:560px;min-height:100%;padding:max(14px,env(safe-area-inset-top)) 14px max(18px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
+button{font:inherit;color:inherit}
+</style>
+</head>
+<body>
+<div id="app">
+<style>
+.otsikko{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.otsikko h1{margin:0;font-size:22px;letter-spacing:.03em;color:#9db0ad}
+.otsikko span{font-size:13px;color:var(--himmea)}
+.valilehdet{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.valilehdet button{background:var(--kortti);border:1px solid var(--viiva);border-radius:12px;padding:11px 4px;font-size:15px;color:var(--himmea);cursor:pointer}
+.valilehdet button[aria-selected="true"]{border-color:var(--haamu);color:var(--teksti)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--haamu);outline-offset:2px}
+.huomio{background:var(--kortti);border:1px solid var(--viiva);border-left:3px solid var(--haamu);border-radius:10px;padding:9px 12px;font-size:13px;color:var(--himmea);line-height:1.4}
+.huomio b{color:var(--teksti);font-weight:600}
+</style>
+<header class="otsikko"><h1>PCG DEMO 1</h1><span id="tilaotsikko"></span></header>
+<nav class="valilehdet" role="tablist">
+  <button role="tab" id="v-aseta" aria-selected="true">Aseta</button>
+  <button role="tab" id="v-pelaa" aria-selected="false">Pelaa</button>
+  <button role="tab" id="v-indeksi" aria-selected="false">Indeksi</button>
+</nav>
+<div class="huomio" id="esimerkki"><b>Esimerkkitiedot.</b> Pisteet ovat simuloituja. Napauta karttaa siirtääksesi itseäsi, tai paina Uusi reikä ja aloita omilla pisteilläsi.</div>
+
+<!-- ASETA -->
+<section id="s-aseta">
+<style>
+.kartta{position:relative;background:#0a120d;border:1px solid var(--viiva);border-radius:16px;overflow:hidden;height:min(46vh,380px)}
+.kartta canvas{width:100%;height:100%;display:block;touch-action:manipulation}
+.rivi{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--kortti);border:1px solid var(--viiva);border-radius:14px;padding:10px 12px;margin-top:8px}
+.rivi .nimi{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rivi .nimi b{font-size:15px;font-weight:600}
+.rivi .nimi small{font-size:12.5px;color:var(--himmea);line-height:1.3}
+.nappi{background:none;border:1px solid var(--viiva);border-radius:10px;padding:9px 12px;font-size:14px;cursor:pointer;white-space:nowrap}
+.nappi.valmis{border-color:var(--vihrea);color:#a8cba2}
+.nappi.paa{border-color:var(--haamu);color:var(--teksti)}
+.valinnat{display:flex;gap:6px;margin-top:6px}
+.valinnat button{flex:1;background:none;border:1px solid var(--viiva);border-radius:9px;padding:7px 2px;font-size:13px;color:var(--himmea);cursor:pointer}
+.valinnat button[aria-pressed="true"]{border-color:var(--haamu);color:var(--teksti)}
+.asetus{display:flex;flex-direction:column;gap:6px;margin-top:8px;background:var(--kortti);border:1px solid var(--viiva);border-radius:14px;padding:10px 12px}
+.asetus label{display:flex;justify-content:space-between;font-size:14px;color:var(--himmea)}
+.asetus input[type=range]{width:100%;accent-color:var(--haamu)}
+.huom2{font-size:12.5px;color:var(--himmea)}
+.paikka{margin-top:8px;font-size:13px;color:var(--himmea);line-height:1.4}
+.toiminnot{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+</style>
+  <div class="kartta"><canvas id="kartta-aseta" aria-label="Kartta"></canvas></div>
+  <div class="paikka" id="paikkateksti"></div>
+  <div class="toiminnot">
+    <button class="nappi" id="gps">Käytä puhelimen GPS:ää</button>
+    <button class="nappi" id="simu" hidden>Palaa simulointiin</button>
+    <button class="nappi" id="tyhjenna">Uusi reikä (tyhjennä)</button>
+  </div>
+  <div id="askeleet1"></div>
+  <div class="asetus" id="kokoasetus">
+    <label for="sade"><span>Viheriön koko (säde)</span><span id="sadearvo"></span></label>
+    <input type="range" id="sade" min="3" max="15" step="0.5" value="9">
+    <small class="huom2" id="kokohuom"></small>
+  </div>
+  <div id="askeleet2"></div>
+</section>
+
+<!-- PELAA -->
+<section id="s-pelaa" hidden>
+<style>
+.pelaa{display:flex;flex-direction:column;gap:16px}
+.reikavalinta{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.reikavalinta button{background:var(--kortti);border:1px solid var(--viiva);border-radius:12px;padding:10px 0;font-size:17px;color:var(--himmea);cursor:pointer}
+.reikavalinta button[aria-pressed="true"]{border-color:var(--haamu);color:var(--teksti)}
+.reikavalinta button:disabled{opacity:.35;cursor:default}
+.iso{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
+.iso .reika{font-size:26px;letter-spacing:.03em;color:#9db0ad}
+.iso .matka{line-height:1}
+.iso .matka b{font-size:84px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.iso .matka span{font-size:24px;color:var(--himmea);margin-left:4px}
+.reunat{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.reunat div{background:var(--kortti);border:1px solid var(--viiva);border-radius:12px;padding:9px 4px;text-align:center}
+.reunat small{display:block;font-size:12px;color:var(--himmea)}
+.reunat b{font-size:22px;font-variant-numeric:tabular-nums}
+.lippu{font-size:15px;color:var(--himmea);text-align:center}
+.lippu b{color:var(--haamu);font-weight:600}
+.rauha{display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:6px;color:var(--himmea);font-size:14px;text-align:center}
+.haamu{width:84px;height:84px;border-radius:24px;background:var(--kortti);border:1px solid var(--viiva);display:grid;place-items:center;cursor:pointer;color:#8aa09c}
+.haamu svg{width:44px;height:44px}
+.peite{position:fixed;inset:0;background:#060a0b;display:none;flex-direction:column;z-index:5}
+.peite.auki{display:flex}
+.peite header{display:flex;justify-content:space-between;align-items:center;padding:max(12px,env(safe-area-inset-top)) 16px 10px}
+.peite header b{font-size:20px;letter-spacing:.02em;color:#9db0ad}
+.sulje{background:var(--kortti);border:1px solid var(--viiva);color:var(--teksti);border-radius:12px;width:44px;height:44px;font-size:22px;cursor:pointer}
+.peite .kartta{flex:1;margin:0 10px;height:auto;min-height:0}
+.laskuri{height:3px;background:var(--viiva);margin:10px 16px max(14px,env(safe-area-inset-bottom));border-radius:2px;overflow:hidden}
+.laskuri i{display:block;height:100%;width:100%;background:var(--haamu);transform-origin:left;opacity:.6}
+</style>
+  <div class="pelaa">
+    <div class="reikavalinta" id="reikavalinta"></div>
+    <div class="iso"><div class="reika" id="p-reika">REIKÄ 1</div><div class="matka"><b id="p-matka">–</b><span>m</span></div></div>
+    <div class="reunat">
+      <div><small>Etureuna</small><b id="p-etu">–</b></div>
+      <div><small>Keski</small><b id="p-keski">–</b></div>
+      <div><small>Takareuna</small><b id="p-taka">–</b></div>
+    </div>
+    <div class="lippu" id="p-lippu"></div>
+    <div class="rauha">
+      <button class="haamu" id="avaa" aria-label="Avaa kartta"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M10 40V21a14 14 0 0 1 28 0v19l-5-4-4.5 4-4.5-4-4.5 4-4.5-4z"/><circle cx="19" cy="22" r="2" fill="currentColor"/><circle cx="29" cy="22" r="2" fill="currentColor"/></svg></button>
+      <div id="p-alue"></div>
+      <div id="p-live"></div>
+      <div>Kortti nukkuu. Napauta haamua, kun tarvitset kartan.</div>
+    </div>
+  </div>
+  <div class="peite" id="peite" role="dialog" aria-label="Kartta">
+    <header><b id="o-otsikko">REIKÄ 1</b><button class="sulje" id="sulje" aria-label="Sulje">×</button></header>
+    <div class="kartta"><canvas id="kartta-peite"></canvas></div>
+    <div class="laskuri"><i id="laskuri"></i></div>
+  </div>
+</section>
+
+<!-- INDEKSI -->
+<section id="s-indeksi" hidden>
+<style>
+.taulu{width:100%;border-collapse:collapse;font-size:14px;background:var(--kortti);border:1px solid var(--viiva);border-radius:14px;overflow:hidden}
+.taulu th,.taulu td{padding:10px 6px;text-align:center;border-bottom:1px solid var(--viiva)}
+.taulu th{font-weight:600;color:var(--himmea);font-size:12.5px}
+.taulu td:first-child,.taulu th:first-child{text-align:left;padding-left:12px}
+.taulu tr.summa td{font-weight:700;font-size:16px;background:#0e1617}
+.taulu tr.tavoite td{color:var(--himmea)}
+.taulu .ei{color:#5c6c6a}
+.selite{font-size:13px;color:var(--himmea);line-height:1.5;margin-top:10px}
+.selite b{color:var(--teksti);font-weight:600}
+</style>
+  <table class="taulu" id="taulu"></table>
+  <div class="selite">
+    <b>Indeksi</b> on arvojen summa: syvyys etu −1, keski 0, taka +1. Vaikeus helppo −1, normaali 0, vaikea +1. Sivu vasen −1, keski 0, oikea +1.
+    Sivu näytetään muodossa V2 (kaksi reikää enemmän vasemmalla) tai O3 (kolme enemmän oikealla). Tavoite normaalipäivänä on 0 / tasan.
+    Vasen ja oikea määritellään pelilinjan suhteen: lähtöpisteestä viheriön keskelle katsoen.
+  </div>
+</section>
+</div>
+
+<script>
+"use strict";
+const NIMI = {syv:["Etu","Keski","Taka"], vai:["Helppo","Normaali","Vaikea"], siv:["Vasen","Keski","Oikea"]};
+const LS = "pcgdemo1";
+const $ = id => document.getElementById(id);
+const OLETUS_SADE = 9;
+const RENKAAT = [60, 80];              // lähestymisalue, m
+const TII_SADE = 10;                   // lähtöpisteen "tiialue", m
+
+function esimerkki(){
+  return {mode:"sim", sade:OLETUS_SADE, origin:null, esim:true, aktiivinen:1,
+    S:{x:0,y:-25}, pins:[{x:0,y:0,v:0},{x:0,y:-5,v:-1},{x:-4,y:5,v:1},{x:6,y:0,v:0},{x:-4,y:-6,v:-1}],
+    pos:{x:6,y:-55,acc:0}};
+}
+function tyhja(){return {mode:"sim", sade:OLETUS_SADE, origin:null, esim:false, aktiivinen:1, S:null, pins:[null,null,null,null,null], pos:{x:0,y:-45,acc:0}}}
+let T = tyhja();
+try{const s=localStorage.getItem(LS); T = s?JSON.parse(s):esimerkki()}catch(e){T=esimerkki()}
+function tallenna(){try{localStorage.setItem(LS,JSON.stringify(T))}catch(e){}}
+
+// ---- laskenta (metriä: x itä, y pohjoinen) ----
+const hyp=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function viiva(){                       // pelilinja: lähtöpisteestä viheriön keskelle
+  const C=T.pins[0], S=T.S; if(!C||!S) return null;
+  const d=hyp(C,S); if(d<1) return null;
+  const u={x:(C.x-S.x)/d,y:(C.y-S.y)/d};
+  return {C,S,u,n:{x:u.y,y:-u.x},d};    // n = oikea käsi pelilinjaan nähden
+}
+function analysoi(p){
+  const L=viiva(); if(!L||!p) return null;
+  const dx=p.x-L.C.x, dy=p.y-L.C.y, R=T.sade;
+  const syv=dx*L.u.x+dy*L.u.y, siv=dx*L.n.x+dy*L.n.y;
+  const luokka=a=>a<-R/3?0:(a>R/3?2:1);
+  return {syv:luokka(syv), siv:luokka(siv), syvM:syv, sivM:siv};
+}
+const arvo=i=>i-1;                       // 0,1,2 -> -1,0,1
+function sivuTeksti(s){return s===0?"tasan":(s<0?"V"+(-s):"O"+s)}
+function etumerkki(n){return n===0?"0":(n>0?"+"+n:"−"+(-n))}
+
+// ---- paikka: simulointi tai GPS ----
+let gpsId=null, fixit=[];
+function gpsPaalle(){
+  const h=$("paikkateksti");
+  if(!("geolocation" in navigator)){h.textContent="Tämä selain ei tarjoa paikannusta. Käytä simulointia.";return}
+  try{
+    gpsId=navigator.geolocation.watchPosition(p=>{
+      if(!T.origin) T.origin={lat:p.coords.latitude,lon:p.coords.longitude};
+      const kx=111320*Math.cos(T.origin.lat*Math.PI/180), ky=110574;
+      const x=(p.coords.longitude-T.origin.lon)*kx, y=(p.coords.latitude-T.origin.lat)*ky;
+      fixit.push({t:Date.now(),x,y}); fixit=fixit.filter(f=>Date.now()-f.t<8000);
+      T.pos={x,y,acc:p.coords.accuracy}; T.mode="gps"; paivita();
+    },e=>{
+      if(e&&e.code===1){h.textContent="Paikannus ei ole sallittu tässä näkymässä. Käytä simulointia: napauta karttaa.";
+        if(gpsId!==null){try{navigator.geolocation.clearWatch(gpsId)}catch(x){}} gpsId=null;T.mode="sim";paivita()}
+      else{h.textContent="Odotetaan paikannusta… (siirry avoimeen paikkaan)"}   // väliaikainen virhe: seuranta jatkuu
+    },{enableHighAccuracy:true,maximumAge:1000});
+  }catch(e){h.textContent="Paikannus ei ole käytettävissä. Käytä simulointia."}
+}
+function nykyinenPaikka(){                // GPS:ssä viimeisen ~5 s keskiarvo
+  if(T.mode==="gps"&&fixit.length){
+    const k=fixit.filter(f=>Date.now()-f.t<5000); const a=k.length?k:[fixit[fixit.length-1]];
+    return {x:a.reduce((s,f)=>s+f.x,0)/a.length,y:a.reduce((s,f)=>s+f.y,0)/a.length,n:a.length};
+  }
+  return {x:T.pos.x,y:T.pos.y,n:1};
+}
+
+// ---- kartta ----
+function nakyma(W,H){
+  const pts=[]; if(T.S)pts.push(T.S);
+  const C=T.pins[0]; if(C){pts.push({x:C.x-T.sade,y:C.y-T.sade},{x:C.x+T.sade,y:C.y+T.sade})}
+  T.pins.forEach(p=>p&&pts.push(p)); pts.push(T.pos);
+  let x0=Math.min(...pts.map(p=>p.x)),x1=Math.max(...pts.map(p=>p.x)),y0=Math.min(...pts.map(p=>p.y)),y1=Math.max(...pts.map(p=>p.y));
+  const sx=Math.max(30,(x1-x0)*1.3), sy=Math.max(30,(y1-y0)*1.3);
+  const k=Math.min(W/sx,H/sy);
+  return {cx:(x0+x1)/2,cy:(y0+y1)/2,k,W,H,px:(x,y)=>[W/2+(x-(x0+x1)/2)*k,H/2-(y-(y0+y1)/2)*k],m:(px,py)=>({x:(px-W/2)/k+(x0+x1)/2,y:-(py-H/2)/k+(y0+y1)/2})};
+}
+function piirraKartta(c, aktiivinen){
+  const r=c.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
+  if(!r.width||!r.height) return;
+  c.width=Math.round(r.width*dpr); c.height=Math.round(r.height*dpr);
+  const g=c.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0);
+  const W=r.width,H=r.height, v=nakyma(W,H); c._v=v;
+  g.fillStyle="#0c1610"; g.fillRect(0,0,W,H);
+  const C=T.pins[0], f=getComputedStyle(document.body).fontFamily;
+  // lähestymisalueen renkaat viheriön keskipisteestä
+  if(C){
+    g.setLineDash([6,6]); g.lineWidth=1; g.strokeStyle="rgba(150,180,160,.35)"; g.fillStyle="rgba(150,180,160,.6)"; g.font="11px "+f;
+    for(const m of RENKAAT){const [x,y]=v.px(C.x,C.y); g.beginPath(); g.arc(x,y,m*v.k,0,7); g.stroke(); const ty=y-m*v.k; if(ty>10&&ty<H-4) g.fillText(m+" m",x+4,ty-3)}
+    g.setLineDash([]);
+  }
+  // viheriö ja kolmannekset
+  const L=viiva();
+  if(C){
+    const [x,y]=v.px(C.x,C.y);
+    g.fillStyle="#3f6b3b"; g.beginPath(); g.arc(x,y,T.sade*v.k,0,7); g.fill();
+    g.strokeStyle="#6aa062"; g.lineWidth=2; g.stroke();
+    if(L){                               // etu/keski/taka- ja vasen/keski/oikea-rajat pelilinjan mukaan
+      g.strokeStyle="rgba(255,255,255,.16)"; g.lineWidth=1; g.setLineDash([4,5]);
+      const R=T.sade, e=R/3;
+      for(const a of [-e,e]){               // poikkiviivat (syvyys)
+        const p0=v.px(C.x+L.u.x*a-L.n.x*R,C.y+L.u.y*a-L.n.y*R), p1=v.px(C.x+L.u.x*a+L.n.x*R,C.y+L.u.y*a+L.n.y*R);
+        g.beginPath(); g.moveTo(...p0); g.lineTo(...p1); g.stroke();
+      }
+      for(const a of [-e,e]){               // pituusviivat (sivu)
+        const p0=v.px(C.x+L.n.x*a-L.u.x*R,C.y+L.n.y*a-L.u.y*R), p1=v.px(C.x+L.n.x*a+L.u.x*R,C.y+L.n.y*a+L.u.y*R);
+        g.beginPath(); g.moveTo(...p0); g.lineTo(...p1); g.stroke();
+      }
+      g.setLineDash([]);
+      // pelilinja
+      g.strokeStyle="rgba(225,205,120,.65)"; g.lineWidth=2; g.setLineDash([10,7]);
+      const a0=v.px(L.S.x,L.S.y), a1=v.px(C.x+L.u.x*R*1.4,C.y+L.u.y*R*1.4);
+      g.beginPath(); g.moveTo(...a0); g.lineTo(...a1); g.stroke(); g.setLineDash([]);
+    }
+  }
+  // lähtöpiste
+  if(T.S){
+    const [x,y]=v.px(T.S.x,T.S.y);
+    g.strokeStyle="rgba(225,205,120,.4)"; g.lineWidth=1; g.beginPath(); g.arc(x,y,TII_SADE*v.k,0,7); g.stroke();
+    g.fillStyle="#e1cd78"; g.fillRect(x-5,y-5,10,10);
+    g.fillStyle="rgba(225,215,160,.9)"; g.font="12px "+f; g.fillText("Lähtö",x+9,y+4);
+  }
+  // reiät
+  T.pins.forEach((p,i)=>{
+    if(!p) return; const [x,y]=v.px(p.x,p.y), akt=(i+1===aktiivinen);
+    g.strokeStyle="#fff"; g.lineWidth=2; g.beginPath(); g.moveTo(x,y); g.lineTo(x,y-22); g.stroke();
+    g.fillStyle=akt?"#e8c53a":"#cfd8d5"; g.beginPath(); g.moveTo(x,y-22); g.lineTo(x+14,y-17); g.lineTo(x,y-12); g.fill();
+    g.fillStyle="#0b0f10"; g.beginPath(); g.arc(x,y,3.2,0,7); g.fill();
+    g.fillStyle=akt?"#e8c53a":"#dfe8e6"; g.font="bold 12px "+f; g.fillText(String(i+1),x+4,y+15);
+  });
+  // pelaaja
+  {const [x,y]=v.px(T.pos.x,T.pos.y);
+   if(T.pos.acc>0){g.fillStyle="rgba(120,170,255,.12)"; g.beginPath(); g.arc(x,y,Math.max(4,T.pos.acc*v.k),0,7); g.fill()}
+   g.fillStyle="#fff"; g.beginPath(); g.arc(x,y,7,0,7); g.fill(); g.strokeStyle="#0b0f10"; g.lineWidth=2; g.stroke();}
+  // etäisyys pelaajasta aktiiviseen reikään
+  const A=T.pins[aktiivinen-1];
+  if(A){const a=v.px(T.pos.x,T.pos.y), b=v.px(A.x,A.y);
+    g.strokeStyle="rgba(120,180,255,.85)"; g.lineWidth=2; g.setLineDash([8,6]); g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); g.setLineDash([]);
+    const t=Math.round(hyp(T.pos,A))+" m"; g.font="13px "+f; const w=g.measureText(t).width+14, mx=(a[0]+b[0])/2, my=(a[1]+b[1])/2;
+    g.fillStyle="rgba(8,12,14,.85)"; g.beginPath(); g.roundRect(mx-w/2,my-11,w,22,9); g.fill(); g.fillStyle="#cfe3ff"; g.textBaseline="middle"; g.fillText(t,mx-w/2+7,my+1); g.textBaseline="alphabetic";}
+  // mittakaava ja pohjoinen
+  {const cand=[1,2,5,10,20,50,100]; let m=cand[0]; for(const c2 of cand){if(c2*v.k<W*0.3)m=c2}
+   g.strokeStyle="rgba(220,230,228,.8)"; g.lineWidth=2; g.beginPath(); g.moveTo(12,H-14); g.lineTo(12+m*v.k,H-14); g.stroke();
+   g.fillStyle="rgba(220,230,228,.8)"; g.font="11px "+f; g.fillText(m+" m",12,H-20);
+   g.fillText("P ↑",W-30,16);}
+}
+function kartanKosketus(c){
+  c.addEventListener("pointerdown",e=>{
+    if(T.mode!=="sim"||!c._v) return;
+    const r=c.getBoundingClientRect(); const m=c._v.m(e.clientX-r.left,e.clientY-r.top);
+    T.pos={x:m.x,y:m.y,acc:0}; tallenna(); paivita();
+  });
+}
+
+// ---- Aseta-välilehti ----
+function askeleet(){
+  const k1=$("askeleet1"), k2=$("askeleet2"); k1.textContent=""; k2.textContent=""; let k=k1;
+  const L=viiva();
+  function rivi(otsikko,aputeksti,nappiTeksti,valmis,toimi,paa){
+    const d=document.createElement("div"); d.className="rivi";
+    d.innerHTML='<div class="nimi"><b></b><small></small></div>';
+    d.querySelector("b").textContent=otsikko; d.querySelector("small").textContent=aputeksti;
+    const b=document.createElement("button"); b.className="nappi"+(valmis?" valmis":"")+(paa&&!valmis?" paa":""); b.textContent=nappiTeksti; b.addEventListener("click",toimi); d.appendChild(b); k.appendChild(d); return d;
+  }
+  const C=T.pins[0];
+  const dS=T.S&&C?Math.round(hyp(T.S,C)):null;
+  rivi("1. Lähtöpiste",T.S?("Asetettu"+(dS!==null?". Etäisyys viheriön keskelle "+dS+" m"+(dS<3?" – pisteet ovat samassa paikassa! Puhelin ei ole liikkunut: GPS ei ole live, tai et ole siirtynyt":((dS<20||dS>30)?" (suositus 20–30 m)":"")):"")+". Määrää pelilinjan suunnan."):"Seiso noin 20–30 m päässä viheriöstä (tai napauta karttaa) ja paina.",T.S?"✓ Asetettu":"Aseta tähän",!!T.S,()=>aseta("S"),true);
+  rivi("2. Reikä 1: viheriön keskipiste",C?"Asetettu. Liikuta itsesi ja paina uudelleen, jos haluat siirtää.":"Kävele viheriön keskelle (tai napauta karttaa) ja paina. Järjestyksellä ei ole väliä.",C?"✓ Asetettu":"Aseta tähän",!!C,()=>aseta("pin",0),!!T.S);
+  k=k2;
+  for(let i=1;i<5;i++){
+    const p=T.pins[i], a=analysoi(p);
+    rivi("Reikä "+(i+1),p?(a?NIMI.syv[a.syv]+" · "+NIMI.siv[a.siv]+" ("+Math.round(a.syvM*10)/10+" m / "+Math.round(a.sivM*10)/10+" m)":"Asetettu"):"Mene lipun paikalle (tai napauta karttaa) ja paina.",p?"✓ Asetettu":"Aseta tähän",!!p,()=>aseta("pin",i),!!L);
+  }
+  // vaikeus kullekin asetetulle reiälle
+  T.pins.forEach((p,i)=>{
+    if(!p) return; const d=document.createElement("div"); d.className="rivi"; d.style.flexDirection="column"; d.style.alignItems="stretch";
+    const a=analysoi(p);
+    d.innerHTML='<div class="nimi"><b></b><small></small></div><div class="valinnat"></div>';
+    d.querySelector("b").textContent="Kuittaa reikä "+(i+1)+": vaikeus";
+    d.querySelector("small").textContent=a?("Syvyys "+NIMI.syv[a.syv]+", sivu "+NIMI.siv[a.siv]+" laskettiin automaattisesti. Vaikeuden arvioit itse."):"Aseta ensin lähtöpiste.";
+    const v=d.querySelector(".valinnat");
+    NIMI.vai.forEach((n,j)=>{const b=document.createElement("button"); b.textContent=n; b.setAttribute("aria-pressed",String(p.v===j-1)); b.addEventListener("click",()=>{p.v=j-1; tallenna(); paivita()}); v.appendChild(b)});
+    k.appendChild(d);
+  });
+}
+function aseta(laji,i){
+  const q=nykyinenPaikka(), arvio={x:q.x,y:q.y};
+  if(T.esim){T=tyhja(); T.pos={x:q.x,y:q.y,acc:T.pos.acc}; if(!T.origin&&gpsId!==null){}}
+  if(laji==="S") T.S=arvio; else T.pins[i]=Object.assign({},arvio,{v:(T.pins[i]&&T.pins[i].v!==undefined)?T.pins[i].v:null});
+  T.esim=false; tallenna(); paivita();
+}
+
+// ---- Pelaa-välilehti ----
+function pelaa(){
+  const rv=$("reikavalinta"); rv.textContent="";
+  for(let i=1;i<=5;i++){const b=document.createElement("button"); b.textContent=i; b.disabled=!T.pins[i-1]; b.setAttribute("aria-pressed",String(i===T.aktiivinen)); b.addEventListener("click",()=>{T.aktiivinen=i; tallenna(); paivita()}); rv.appendChild(b)}
+  const A=T.pins[T.aktiivinen-1], C=T.pins[0];
+  $("p-reika").textContent="REIKÄ "+T.aktiivinen;
+  if(!A){["p-matka","p-etu","p-keski","p-taka"].forEach(id=>$(id).textContent="–"); $("p-lippu").textContent="Aseta reikä Aseta-välilehdellä."; $("p-alue").textContent=""; return}
+  const d=hyp(T.pos,A), dc=C?hyp(T.pos,C):d;
+  $("p-matka").textContent=Math.round(d);
+  $("p-etu").textContent=Math.max(0,Math.round(dc-T.sade)); $("p-keski").textContent=Math.round(dc); $("p-taka").textContent=Math.round(dc+T.sade);
+  const a=analysoi(A); const vai=A.v==null?"":NIMI.vai[A.v+1];
+  $("p-lippu").innerHTML=a?("Lippu: <b>"+NIMI.syv[a.syv]+"</b> · <b>"+NIMI.siv[a.siv]+"</b>"+(vai?" · "+vai:"")):"";
+  let alue="Kentän ulkopuolella";
+  if(C&&dc<=T.sade) alue="Viheriöllä"; else if(T.S&&hyp(T.pos,T.S)<=TII_SADE) alue="Tiialueella"; else if(C&&dc<=RENKAAT[1]) alue="Väylällä";
+  $("p-alue").textContent=alue;
+  $("p-live").textContent=(gpsId!==null&&T.mode==="gps")?("GPS live · tarkkuus noin "+Math.round(T.pos.acc)+" m"):"Simulointi: napauta karttaa siirtääksesi itseäsi. GPS: käynnistä Aseta-välilehdellä.";
+}
+let laskuriAjastin=null, avattu=0;
+function avaaKartta(){
+  $("peite").classList.add("auki"); avattu=Date.now(); $("o-otsikko").textContent="REIKÄ "+T.aktiivinen+"  "+Math.round(T.pins[T.aktiivinen-1]?hyp(T.pos,T.pins[T.aktiivinen-1]):0)+" m";
+  piirraKartta($("kartta-peite"),T.aktiivinen); clearInterval(laskuriAjastin);
+  laskuriAjastin=setInterval(()=>{const o=Math.max(0,1-(Date.now()-avattu)/18000); $("laskuri").style.transform="scaleX("+o+")"; if(o<=0) suljeKartta()},200);
+}
+function suljeKartta(){clearInterval(laskuriAjastin); $("peite").classList.remove("auki")}
+
+// ---- Indeksi-välilehti ----
+function indeksi(){
+  const t=$("taulu"); let h='<tr><th>Reikä</th><th>Syvyys</th><th>Vaikeus</th><th>Sivu</th></tr>';
+  let sS=0,sV=0,sL=0,n=0;
+  T.pins.forEach((p,i)=>{
+    const a=analysoi(p);
+    if(!p||!a){h+='<tr><td>'+(i+1)+'</td><td class="ei">–</td><td class="ei">–</td><td class="ei">–</td></tr>';return}
+    sS+=arvo(a.syv); sL+=arvo(a.siv); const v=p.v; if(v!=null)sV+=v; n++;
+    h+='<tr><td>'+(i+1)+'</td><td>'+NIMI.syv[a.syv]+'</td><td>'+(v==null?'<span class="ei">–</span>':NIMI.vai[v+1])+'</td><td>'+NIMI.siv[a.siv]+'</td></tr>';
+  });
+  h+='<tr class="summa"><td>Indeksi</td><td>'+etumerkki(sS)+'</td><td>'+etumerkki(sV)+'</td><td>'+sivuTeksti(sL)+'</td></tr>';
+  h+='<tr class="tavoite"><td>Tavoite (normaali)</td><td>0</td><td>0</td><td>tasan</td></tr>';
+  t.innerHTML=h;
+}
+
+// ---- yleinen päivitys ----
+function valilehti(nimi){
+  for(const n of ["aseta","pelaa","indeksi"]){ $("s-"+n).hidden=n!==nimi; $("v-"+n).setAttribute("aria-selected",String(n===nimi)); }
+  paivita();
+}
+function paivita(){
+  $("sadearvo").textContent=T.sade+" m ("+Math.round(Math.PI*T.sade*T.sade)+" m²)"; $("sade").value=T.sade;
+  $("esimerkki").hidden=!T.esim;
+  $("sade").disabled=!T.pins[0]; $("kokoasetus").style.opacity=T.pins[0]?1:.45; $("kokohuom").textContent=T.pins[0]?"Ympyrä näkyy kartalla. Etu, keski ja taka sekä vasen, keski ja oikea jaetaan kolmeen osaan.":"Aktivoituu, kun viheriön paikka (vaihe 2) on asetettu.";
+  $("tilaotsikko").textContent=gpsId!==null&&T.mode==="gps"?"GPS live":"Simulointi";
+  $("gps").hidden=gpsId!==null; $("simu").hidden=gpsId===null;
+  if(T.mode==="sim") $("paikkateksti").textContent="Simulointi: napauta karttaa siirtääksesi itseäsi. Etäisyys tai paikka ei vaadi GPS:ää.";
+  else $("paikkateksti").textContent="Paikannus päällä, tarkkuus noin "+Math.round(T.pos.acc)+" m. Pisteen asetus keskiarvoistaa viimeiset 5 sekuntia.";
+  if(!$("s-aseta").hidden){askeleet(); piirraKartta($("kartta-aseta"),T.aktiivinen)}
+  if(!$("s-pelaa").hidden){pelaa(); if($("peite").classList.contains("auki")) piirraKartta($("kartta-peite"),T.aktiivinen)}
+  if(!$("s-indeksi").hidden) indeksi();
+}
+$("v-aseta").addEventListener("click",()=>valilehti("aseta"));
+$("v-pelaa").addEventListener("click",()=>valilehti("pelaa"));
+$("v-indeksi").addEventListener("click",()=>valilehti("indeksi"));
+$("gps").addEventListener("click",()=>{gpsPaalle()});
+$("simu").addEventListener("click",()=>{if(gpsId!==null){navigator.geolocation.clearWatch(gpsId);gpsId=null} T.mode="sim"; paivita()});
+let tyhjVarmistus=null;
+$("tyhjenna").addEventListener("click",()=>{
+  const b=$("tyhjenna");
+  if(tyhjVarmistus===null){            // ensimmäinen napautus: pyydä varmistus (ei ponnahdusikkunaa)
+    b.textContent="Varmista: tyhjennä kaikki pisteet";
+    tyhjVarmistus=setTimeout(()=>{tyhjVarmistus=null;b.textContent="Uusi reikä (tyhjennä)"},4000);
+    return;
+  }
+  clearTimeout(tyhjVarmistus); tyhjVarmistus=null; b.textContent="Uusi reikä (tyhjennä)";
+  const gpsPaalla=gpsId!==null;
+  T=tyhja(); fixit=[]; if(gpsPaalla){T.mode="gps"}   // GPS jää päälle, pisteet nollataan
+  tallenna(); paivita();
+});
+$("sade").addEventListener("input",e=>{T.sade=+e.target.value; tallenna(); paivita()});
+$("avaa").addEventListener("click",avaaKartta);
+$("sulje").addEventListener("click",suljeKartta);
+kartanKosketus($("kartta-aseta")); kartanKosketus($("kartta-peite"));
+window.addEventListener("resize",paivita);
+window.addEventListener("keydown",e=>{if(e.key==="Escape")suljeKartta()});
+const olikoGps=T.mode==="gps"; T.mode="sim"; paivita(); if(olikoGps) gpsPaalle();
+</script>
+</body>
+</html>
