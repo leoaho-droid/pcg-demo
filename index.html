@@ -59,6 +59,9 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--haamu);outline-
 .asetus{display:flex;flex-direction:column;gap:6px;margin-top:8px;background:var(--kortti);border:1px solid var(--viiva);border-radius:14px;padding:10px 12px}
 .asetus label{display:flex;justify-content:space-between;font-size:14px;color:var(--himmea)}
 .asetus input[type=range]{width:100%;accent-color:var(--haamu)}
+.pien{display:block;font-size:11px;color:var(--himmea);line-height:1.1}
+.keski td{font-size:13px;color:var(--himmea)}
+.selite td{font-size:11.5px;color:var(--himmea);border:0}
 .huom2{font-size:12.5px;color:var(--himmea)}
 .paikka{margin-top:8px;font-size:13px;color:var(--himmea);line-height:1.4}
 .toiminnot{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
@@ -155,9 +158,9 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--haamu);outline-
 </style>
   <table class="taulu" id="taulu"></table>
   <div class="selite">
-    <b>Indeksi</b> on arvojen summa: syvyys etu −1, keski 0, taka +1. Vaikeus helppo −1, normaali 0, vaikea +1. Sivu vasen −1, keski 0, oikea +1.
-    Sivu näytetään muodossa V2 (kaksi reikää enemmän vasemmalla) tai O3 (kolme enemmän oikealla). Tavoite normaalipäivänä on 0 / tasan.
-    Vasen ja oikea määritellään pelilinjan suhteen: lähtöpisteestä viheriön keskelle katsoen.
+    <b>Indeksi</b> lasketaan GPS-pisteistä metreinä. Syvyys: − etu, + taka (keskipisteestä). Sivu: V vasen, O oikea, aina pelilinjan suhteen (lähtöpisteestä viheriön keskelle katsoen).
+    Yht.-rivillä metrit lasketaan yhteen, ja keskimääräinen etäisyys keskipisteestä kertoo, kuinka kaukana keskeltä liput ovat ilman etumerkkiä.
+    Vaikeus on kentänhoitajan arvio: helppo −1, normaali 0, vaikea +1. Tavoite normaalipäivänä on 0 m / 0 / tasan.
   </div>
 </section>
 </div>
@@ -441,17 +444,22 @@ function avaaKartta(){
 function suljeKartta(){clearInterval(laskuriAjastin); $("peite").classList.remove("auki")}
 
 // ---- Indeksi-välilehti ----
+function dm(x){return Math.abs(x).toFixed(1).replace(".",",")}
+function syvM(x){return Math.abs(x)<0.05?"0,0 m":((x>0?"+":"−")+dm(x)+" m")}      // − etu, + taka
+function sivM(x){return Math.abs(x)<0.05?"tasan":((x>0?"O":"V")+dm(x))}             // V vasen, O oikea (pelilinjan suhteen)
 function indeksi(){
   const t=$("taulu"); let h='<tr><th>Reikä</th><th>Syvyys</th><th>Vaikeus</th><th>Sivu</th></tr>';
-  let sS=0,sV=0,sL=0,n=0;
+  let sS=0,sV=0,sL=0,et=[];
   T.pins.forEach((p,i)=>{
     const a=analysoi(p);
     if(!p||!a){h+='<tr><td>'+(i+1)+'</td><td class="ei">–</td><td class="ei">–</td><td class="ei">–</td></tr>';return}
-    sS+=arvo(a.syv); sL+=arvo(a.siv); const v=p.v; if(v!=null)sV+=v; n++;
-    h+='<tr><td>'+(i+1)+'</td><td>'+NIMI.syv[a.syv]+'</td><td>'+(v==null?'<span class="ei">–</span>':NIMI.vai[v+1])+'</td><td>'+NIMI.siv[a.siv]+'</td></tr>';
+    sS+=a.syvM; sL+=a.sivM; const v=p.v; if(v!=null)sV+=v; if(i>0) et.push(Math.hypot(a.syvM,a.sivM));
+    h+='<tr><td>'+(i+1)+'</td><td>'+syvM(a.syvM)+'<small class="pien">'+NIMI.syv[a.syv]+'</small></td><td>'+(v==null?'<span class="ei">–</span>':NIMI.vai[v+1])+'</td><td>'+sivM(a.sivM)+'<small class="pien">'+NIMI.siv[a.siv]+'</small></td></tr>';
   });
-  h+='<tr class="summa"><td>Indeksi</td><td>'+etumerkki(sS)+'</td><td>'+etumerkki(sV)+'</td><td>'+sivuTeksti(sL)+'</td></tr>';
-  h+='<tr class="tavoite"><td>Tavoite (normaali)</td><td>0</td><td>0</td><td>tasan</td></tr>';
+  h+='<tr class="summa"><td>Yht.</td><td>'+syvM(sS)+'</td><td>'+etumerkki(sV)+'</td><td>'+sivM(sL)+'</td></tr>';
+  h+='<tr class="keski"><td colspan="3">Keskim. etäisyys keskipisteestä (reiät 2–5)</td><td>'+(et.length?dm(et.reduce((x,y)=>x+y,0)/et.length)+" m":"–")+'</td></tr>';
+  h+='<tr class="tavoite"><td>Tavoite (normaali)</td><td>0 m</td><td>0</td><td>tasan</td></tr>';
+  h+='<tr class="selite"><td colspan="4">Syvyys: − etu, + taka. Sivu pelilinjan suhteen: V vasen, O oikea. Metrit lasketaan GPS-pisteistä.</td></tr>';
   t.innerHTML=h;
 }
 
