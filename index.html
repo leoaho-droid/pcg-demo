@@ -70,6 +70,13 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--haamu);outline-
     <button class="nappi" id="simu" hidden>Palaa simulointiin</button>
     <button class="nappi" id="tyhjenna">Uusi reikä (tyhjennä)</button>
   </div>
+  <details class="asetus" id="ilmakuva">
+    <summary>Ilmakuva taustalle (MML-avain)</summary>
+    <small class="huom2">Avain tallentuu vain tämän puhelimen selaimen muistiin. Se ei mene GitHubiin eikä kenellekään muulle. Ilmakuva näkyy, kun GPS on päällä.</small>
+    <input type="password" id="mmlavain" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Liitä avain tähän" style="width:100%;margin-top:6px;padding:10px;border-radius:8px;border:1px solid #2a3a33;background:#0e1714;color:inherit">
+    <div class="toiminnot"><button class="nappi" id="mmltallenna">Tallenna avain</button><button class="nappi" id="mmlpoista">Poista avain</button></div>
+    <div class="paikka" id="mmltila"></div>
+  </details>
   <div id="askeleet1"></div>
   <div class="asetus" id="kokoasetus">
     <label for="sade"><span>Viheriön koko (säde)</span><span id="sadearvo"></span></label>
@@ -241,6 +248,55 @@ function nakyma(W,H){
   const k=Math.min(W/sx,H/sy);
   return {cx:(x0+x1)/2,cy:(y0+y1)/2,k,W,H,px:(x,y)=>[W/2+(x-(x0+x1)/2)*k,H/2-(y-(y0+y1)/2)*k],m:(px,py)=>({x:(px-W/2)/k+(x0+x1)/2,y:-(py-H/2)/k+(y0+y1)/2})};
 }
+
+// ---- MML-ilmakuva (avain vain puhelimen localStoragessa) ----
+const LSK="pcgdemo1_mml";
+function mmlAvain(){try{return localStorage.getItem(LSK)||""}catch(e){return ""}}
+const tiilet=new Map(); let tiiliVirheet=0, tiiliOk=0, tiiliMuoto=0, tiiliAjastin=null;
+function tiiliUrl(z,x,y,a){
+  const k=encodeURIComponent(a);
+  if(tiiliMuoto===0) return "https://avoin-karttakuva.maanmittauslaitos.fi/avoin/wmts/1.0.0/ortokuva/default/WGS84_Pseudo-Mercator/"+z+"/"+y+"/"+x+".jpg?api-key="+k;
+  return "https://avoin-karttakuva.maanmittauslaitos.fi/avoin/wmts?service=WMTS&request=GetTile&version=1.0.0&layer=ortokuva&style=default&format=image%2Fjpeg&tileMatrixSet=WGS84_Pseudo-Mercator&tileMatrix="+z+"&tileRow="+y+"&tileCol="+x+"&api-key="+k;
+}
+function tiili(z,x,y,a){
+  const id=tiiliMuoto+"/"+z+"/"+x+"/"+y; let t=tiilet.get(id);
+  if(!t){
+    t={img:new Image(),ok:false}; tiilet.set(id,t);
+    t.img.onload=()=>{t.ok=true; tiiliOk++; clearTimeout(tiiliAjastin); tiiliAjastin=setTimeout(paivita,80)};
+    t.img.onerror=()=>{tiiliVirheet++; if(tiiliOk===0&&tiiliVirheet>=3&&tiiliMuoto===0){tiiliMuoto=1;tiiliVirheet=0;tiilet.clear();paivita()} else {$("mmltila").textContent="Ilmakuvaa ei saatu. Tarkista avain tai verkkoyhteys."}};
+    t.img.src=tiiliUrl(z,x,y,a);
+  }
+  return t;
+}
+function piirraTausta(g,v,W,H){          // palauttaa true, jos ilmakuva piirrettiin
+  const a=mmlAvain(); if(!a||!T.origin) return false;
+  const lat0=T.origin.lat, lon0=T.origin.lon, kx=111320*Math.cos(lat0*Math.PI/180), ky=110574;
+  const pa=v.m(0,0), pb=v.m(W,H);                      // näkyvän alueen kulmat metreinä
+  const lonA=lon0+pa.x/kx, latA=lat0+pa.y/ky, lonB=lon0+pb.x/kx, latB=lat0+pb.y/ky;
+  const dpr=window.devicePixelRatio||1;
+  let z=Math.ceil(Math.log2(156543.03*Math.cos(lat0*Math.PI/180)*v.k*dpr)); z=Math.max(10,Math.min(18,z));
+  const n=Math.pow(2,z), lx=lo=>(lo+180)/360*n, ly=la=>{const r=la*Math.PI/180;return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n};
+  const x0=Math.floor(lx(lonA)), x1=Math.floor(lx(lonB)), y0=Math.floor(ly(latA)), y1=Math.floor(ly(latB));
+  if((x1-x0+1)*(y1-y0+1)>40) return false;
+  const ilo=tx=>(tx/n*360-180), ila=ty=>{const m=Math.PI-2*Math.PI*ty/n;return 180/Math.PI*Math.atan(0.5*(Math.exp(m)-Math.exp(-m)))};
+  let piirretty=false;
+  for(let tx=x0;tx<=x1;tx++)for(let ty=y0;ty<=y1;ty++){
+    const t=tiili(z,tx,ty,a); if(!t.ok) continue;
+    const [ax,ay]=v.px((ilo(tx)-lon0)*kx,(ila(ty)-lat0)*ky), [bx,by]=v.px((ilo(tx+1)-lon0)*kx,(ila(ty+1)-lat0)*ky);
+    g.drawImage(t.img,ax,ay,bx-ax+0.6,by-ay+0.6); piirretty=true;
+  }
+  if(piirretty){
+    g.fillStyle="rgba(0,0,0,.28)"; g.fillRect(0,0,W,H);   // himmennys: tekniikka ei saa viedä huomiota
+    g.fillStyle="rgba(235,240,235,.75)"; g.font="10px sans-serif"; g.textAlign="right"; g.fillText("© Maanmittauslaitos",W-6,H-6); g.textAlign="left";
+    if($("mmltila").textContent.startsWith("Ilmakuvaa ei")) $("mmltila").textContent="";
+  }
+  return piirretty;
+}
+function mmlUI(){
+  const a=mmlAvain(); $("mmltila").textContent=a?"Avain tallennettu tälle puhelimelle.":"Avainta ei ole asetettu.";
+  $("mmltallenna").addEventListener("click",()=>{const v=$("mmlavain").value.trim(); if(!v) return; try{localStorage.setItem(LSK,v)}catch(e){$("mmltila").textContent="Tallennus ei onnistunut tässä selaimessa."; return} $("mmlavain").value=""; tiilet.clear(); tiiliVirheet=0; tiiliOk=0; tiiliMuoto=0; $("mmltila").textContent="Avain tallennettu. Ilmakuva ladataan, kun GPS on päällä."; paivita()});
+  $("mmlpoista").addEventListener("click",()=>{try{localStorage.removeItem(LSK)}catch(e){} $("mmlavain").value=""; tiilet.clear(); $("mmltila").textContent="Avain poistettu."; paivita()});
+}
 function piirraKartta(c, aktiivinen){
   const r=c.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
   if(!r.width||!r.height) return;
@@ -248,6 +304,7 @@ function piirraKartta(c, aktiivinen){
   const g=c.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0);
   const W=r.width,H=r.height, v=nakyma(W,H); c._v=v;
   g.fillStyle="#0c1610"; g.fillRect(0,0,W,H);
+  const ilma=piirraTausta(g,v,W,H);
   const C=T.pins[0], f=getComputedStyle(document.body).fontFamily;
   // lähestymisalueen renkaat viheriön keskipisteestä
   if(C){
@@ -259,7 +316,7 @@ function piirraKartta(c, aktiivinen){
   const L=viiva();
   if(C){
     const [x,y]=v.px(C.x,C.y);
-    g.fillStyle="#3f6b3b"; g.beginPath(); g.arc(x,y,T.sade*v.k,0,7); g.fill();
+    g.fillStyle=ilma?"rgba(63,107,59,.38)":"#3f6b3b"; g.beginPath(); g.arc(x,y,T.sade*v.k,0,7); g.fill();
     g.strokeStyle="#6aa062"; g.lineWidth=2; g.stroke();
     if(L){                               // etu/keski/taka- ja vasen/keski/oikea-rajat pelilinjan mukaan
       g.strokeStyle="rgba(255,255,255,.16)"; g.lineWidth=1; g.setLineDash([4,5]);
@@ -420,6 +477,7 @@ $("v-pelaa").addEventListener("click",()=>valilehti("pelaa"));
 $("v-indeksi").addEventListener("click",()=>valilehti("indeksi"));
 $("gps").addEventListener("click",()=>{gpsPaalle()});
 $("simu").addEventListener("click",()=>{if(gpsId!==null){navigator.geolocation.clearWatch(gpsId);gpsId=null} T.mode="sim"; paivita()});
+mmlUI();
 let edOk=true, edHuono=false;
 setInterval(()=>{                        // päivitä napit sekunnin välein odotuksen aikana ja heti kun tila vaihtuu
   if(gpsId===null||T.mode!=="gps") return;
