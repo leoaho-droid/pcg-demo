@@ -194,16 +194,27 @@ function sivuTeksti(s){return s===0?"tasan":(s<0?"V"+(-s):"O"+s)}
 function etumerkki(n){return n===0?"0":(n>0?"+"+n:"−"+(-n))}
 
 // ---- paikka: simulointi tai GPS ----
-let gpsId=null, fixit=[];
+let gpsId=null, fixit=[], gpsEka=0;
+const TARK_RAJA=12, ODOTUS_MS=4000, ODOTUS_MAX_MS=25000;   // tarkkuus m, vähimmäisaika, enimmäisodotus
+function gpsValmis(){                    // saako pisteen asettaa nyt (GPS:ssä)?
+  if(gpsId===null||T.mode!=="gps") return {ok:true};
+  if(!gpsEka) return {ok:false,teksti:"Odota GPS-paikannusta…"};
+  const aika=Date.now()-gpsEka, ac=Math.round(T.pos.acc||0);
+  if(aika>=ODOTUS_MAX_MS) return {ok:true,huono:ac>TARK_RAJA};
+  if(aika<ODOTUS_MS) return {ok:false,teksti:"Odota… ("+Math.ceil((ODOTUS_MS-aika)/1000)+" s)"};
+  if(ac>TARK_RAJA) return {ok:false,teksti:"Odota, tarkkuus "+ac+" m"};
+  return {ok:true};
+}
 function gpsPaalle(){
   const h=$("paikkateksti");
   if(!("geolocation" in navigator)){h.textContent="Tämä selain ei tarjoa paikannusta. Käytä simulointia.";return}
   try{
+    gpsEka=0;
     gpsId=navigator.geolocation.watchPosition(p=>{
       if(!T.origin) T.origin={lat:p.coords.latitude,lon:p.coords.longitude};
       const kx=111320*Math.cos(T.origin.lat*Math.PI/180), ky=110574;
       const x=(p.coords.longitude-T.origin.lon)*kx, y=(p.coords.latitude-T.origin.lat)*ky;
-      fixit.push({t:Date.now(),x,y}); fixit=fixit.filter(f=>Date.now()-f.t<8000);
+      if(!gpsEka)gpsEka=Date.now(); fixit.push({t:Date.now(),x,y}); fixit=fixit.filter(f=>Date.now()-f.t<8000);
       T.pos={x,y,acc:p.coords.accuracy}; T.mode="gps"; paivita();
     },e=>{
       if(e&&e.code===1){h.textContent="Paikannus ei ole sallittu tässä näkymässä. Käytä simulointia: napauta karttaa.";
@@ -315,7 +326,8 @@ function askeleet(){
     const d=document.createElement("div"); d.className="rivi";
     d.innerHTML='<div class="nimi"><b></b><small></small></div>';
     d.querySelector("b").textContent=otsikko; d.querySelector("small").textContent=aputeksti;
-    const b=document.createElement("button"); b.className="nappi"+(valmis?" valmis":"")+(paa&&!valmis?" paa":""); b.textContent=nappiTeksti; b.addEventListener("click",toimi); d.appendChild(b); k.appendChild(d); return d;
+    const b=document.createElement("button"); b.className="nappi"+(valmis?" valmis":"")+(paa&&!valmis?" paa":""); b.textContent=nappiTeksti; b.addEventListener("click",toimi);
+    const g=gpsValmis(); if(!g.ok){b.disabled=true;b.textContent=g.teksti} else if(g.huono){b.textContent="Aseta (heikko tarkkuus)"} d.appendChild(b); k.appendChild(d); return d;
   }
   const C=T.pins[0];
   const dS=T.S&&C?Math.round(hyp(T.S,C)):null;
@@ -339,6 +351,7 @@ function askeleet(){
   });
 }
 function aseta(laji,i){
+  if(!gpsValmis().ok) return;
   const q=nykyinenPaikka(), arvio={x:q.x,y:q.y};
   if(T.esim){T=tyhja(); T.pos={x:q.x,y:q.y,acc:T.pos.acc}; if(!T.origin&&gpsId!==null){}}
   if(laji==="S") T.S=arvio; else T.pins[i]=Object.assign({},arvio,{v:(T.pins[i]&&T.pins[i].v!==undefined)?T.pins[i].v:null});
@@ -407,6 +420,11 @@ $("v-pelaa").addEventListener("click",()=>valilehti("pelaa"));
 $("v-indeksi").addEventListener("click",()=>valilehti("indeksi"));
 $("gps").addEventListener("click",()=>{gpsPaalle()});
 $("simu").addEventListener("click",()=>{if(gpsId!==null){navigator.geolocation.clearWatch(gpsId);gpsId=null} T.mode="sim"; paivita()});
+let edOk=true, edHuono=false;
+setInterval(()=>{                        // päivitä napit sekunnin välein odotuksen aikana ja heti kun tila vaihtuu
+  if(gpsId===null||T.mode!=="gps") return;
+  const g=gpsValmis(); if(!g.ok||g.ok!==edOk||!!g.huono!==edHuono) paivita(); edOk=g.ok; edHuono=!!g.huono;
+},1000);
 let tyhjVarmistus=null;
 $("tyhjenna").addEventListener("click",()=>{
   const b=$("tyhjenna");
