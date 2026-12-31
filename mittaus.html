@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GPS-mittauksen testi</title>
+<style>
+  :root{--bg:#0c1412;--kort:#16211e;--reuna:#2a3a35;--teksti:#e7ecea;--himmea:#9fb0aa;--vihrea:#7ec08a;--keltainen:#e3c25a;--punainen:#e07a6a;--sininen:#8cb8ff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--teksti);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:max(14px,env(safe-area-inset-top)) 14px 40px}
+  main{max-width:560px;margin:0 auto}
+  h1{font-size:20px;font-weight:600;margin:6px 0 2px}
+  p.ohje{color:var(--himmea);font-size:14px;margin:4px 0 14px}
+  .kort{background:var(--kort);border:1px solid var(--reuna);border-radius:14px;padding:14px;margin:12px 0}
+  button{font:inherit;border:1px solid var(--reuna);background:#1f2e2a;color:var(--teksti);border-radius:12px;padding:12px 16px;min-height:48px}
+  button.paa{background:#2d5a45;border-color:#3f7a5e;font-weight:600;width:100%}
+  button:disabled{opacity:.45}
+  .rivi{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  select{font:inherit;background:#1f2e2a;color:var(--teksti);border:1px solid var(--reuna);border-radius:10px;padding:10px;min-height:44px}
+  .tila{font-size:14px;color:var(--himmea);min-height:21px;margin-top:8px}
+  canvas{width:100%;height:auto;aspect-ratio:1/1;border-radius:12px;background:#0f1a17;display:block}
+  .arvo{font-size:30px;font-weight:600}
+  .hyva{color:var(--vihrea)}.kohtalainen{color:var(--keltainen)}.huono{color:var(--punainen)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--reuna);vertical-align:top}
+  th{color:var(--himmea);font-weight:500}
+  .pieni{font-size:12px;color:var(--himmea)}
+  .virhe{color:var(--punainen);font-size:14px}
+</style>
+</head>
+<body>
+<main>
+  <h1>GPS-mittauksen testi</h1>
+  <p class="ohje">Seiso paikallasi ulkona, pidä puhelinta kädessä niin ettei käsi peitä yläreunaa, ja paina Mittaa. Sivu kerää paikkoja ja laskee niistä keskiarvon. Mittaa sama kohta 3 kertaa, niin näet kuinka tarkasti tulos toistuu.</p>
+
+  <div class="kort">
+    <div class="rivi">
+      <label for="kesto" class="pieni">Mittausaika</label>
+      <select id="kesto"><option value="10">10 s</option><option value="15" selected>15 s</option><option value="30">30 s</option></select>
+    </div>
+    <div style="height:10px"></div>
+    <button id="mittaa" class="paa">Mittaa</button>
+    <div class="rivi" style="margin-top:8px"><button id="lopeta" disabled>Lopeta</button></div>
+    <div id="tila" class="tila" aria-live="polite">Valmis.</div>
+    <div id="virhe" class="virhe" aria-live="polite"></div>
+  </div>
+
+  <div class="kort" id="tulosKort" hidden>
+    <div class="pieni">Arvioitu tarkkuus (puhelimen oma arvio, keskiarvo)</div>
+    <div class="arvo" id="tarkkuus">-</div>
+    <div id="arvio" style="margin:2px 0 10px"></div>
+    <canvas id="kuva" width="700" height="700" role="img" aria-label="Mittauspisteiden hajonta keskiarvon ympärillä"></canvas>
+    <div class="pieni" style="margin-top:6px">Renkaat: 1, 2, 3 ja 5 m keskiarvosta. Jokainen piste on yksi paikkanäyte.</div>
+  </div>
+
+  <div class="kort" id="listaKort" hidden>
+    <div class="pieni" style="margin-bottom:6px">Mittaukset. "Etäisyys 1:een" kertoo kuinka kauas tulos on ensimmäisestä mittauksesta.</div>
+    <table>
+      <thead><tr><th>#</th><th>Tarkkuus</th><th>Hajonta</th><th>Näytteet</th><th>Etäisyys 1:een</th></tr></thead>
+      <tbody id="lista"></tbody>
+    </table>
+    <div class="rivi" style="margin-top:10px">
+      <button id="kopioi">Kopioi tulokset</button>
+      <button id="tyhjenna">Tyhjennä</button>
+    </div>
+    <div id="kopioitu" class="tila"></div>
+  </div>
+
+  <p class="pieni">Paikkatieto käsitellään vain tässä puhelimessa. Mitään ei lähetetä eikä tallenneta mihinkään palvelimelle.</p>
+</main>
+
+<script>
+const RAJA_HYVA = 3.0, RAJA_OK = 5.0;       // tarkkuusraja (m): hyvä / kohtalainen
+const $ = id => document.getElementById(id);
+let mittaukset = [];
+try { mittaukset = JSON.parse(localStorage.getItem("gps_mittaukset") || "[]"); } catch (e) { mittaukset = []; }
+let seuranta = null, ajastin = null, nayte = [], alkuAika = 0, kesto = 15, lukko = null;
+
+function metriksi(p, p0) {                       // lat/lon -> metrit (x itään, y pohjoiseen) pisteen p0 suhteen
+  const k = Math.cos(p0.lat * Math.PI / 180);
+  return { x: (p.lon - p0.lon) * 111320 * k, y: (p.lat - p0.lat) * 110540 };
+}
+function etaisyys(a, b) { const m = metriksi(a, b); return Math.hypot(m.x, m.y); }
+
+function laske(ns) {
+  const hyvat = ns.filter(n => n.acc > 0);
+  const w = n => 1 / Math.max(1, n.acc) ** 2;
+  let sw = 0, la = 0, lo = 0;
+  for (const n of hyvat) { sw += w(n); la += w(n) * n.lat; lo += w(n) * n.lon; }
+  const keski = { lat: la / sw, lon: lo / sw };
+  const etai = hyvat.map(n => etaisyys(n, keski));
+  const hajonta = Math.sqrt(etai.reduce((s, d) => s + d * d, 0) / etai.length);
+  const acc = hyvat.reduce((s, n) => s + n.acc, 0) / hyvat.length;
+  return { lat: keski.lat, lon: keski.lon, hajonta, acc, n: hyvat.length, naytteet: hyvat.map(n => ({ lat: n.lat, lon: n.lon, acc: n.acc })) };
+}
+
+function luokka(acc, hajonta) {
+  const v = Math.max(acc, hajonta * 1.5);
+  return v <= RAJA_HYVA ? "hyva" : v <= RAJA_OK ? "kohtalainen" : "huono";
+}
+const TEKSTI = { hyva: "Hyvä: riittää reiän paikan merkintään.", kohtalainen: "Kohtalainen: paikka heittää, mittaa uudelleen taivaan alla.", huono: "Heikko: signaali huono, siirry avoimeen paikkaan ja yritä uudelleen." };
+
+function piirraKuva(r) {
+  const c = $("kuva"), g = c.getContext("2d"), W = c.width, H = c.height, cx = W / 2, cy = H / 2;
+  g.clearRect(0, 0, W, H);
+  const pisteet = r.naytteet.map(n => metriksi(n, r));
+  const maxD = Math.max(5, ...pisteet.map(p => Math.hypot(p.x, p.y)));
+  const skaala = (W * 0.46) / Math.max(5, Math.ceil(maxD * 1.15));     // px / m
+  g.strokeStyle = "#2a3a35"; g.fillStyle = "#9fb0aa"; g.font = "22px system-ui"; g.lineWidth = 2;
+  for (const m of [1, 2, 3, 5]) {
+    if (m * skaala > W * 0.5) continue;
+    g.beginPath(); g.arc(cx, cy, m * skaala, 0, 7); g.stroke();
+    g.fillText(m + " m", cx + 6, cy - m * skaala + 24);
+  }
+  g.beginPath(); g.moveTo(cx - 14, cy); g.lineTo(cx + 14, cy); g.moveTo(cx, cy - 14); g.lineTo(cx, cy + 14); g.stroke();
+  for (const p of pisteet) { g.fillStyle = "rgba(140,184,255,.55)"; g.beginPath(); g.arc(cx + p.x * skaala, cy - p.y * skaala, 7, 0, 7); g.fill(); }
+  g.fillStyle = "#e7ecea"; g.beginPath(); g.arc(cx, cy, 9, 0, 7); g.fill();
+  g.strokeStyle = "#0c1412"; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, 9, 0, 7); g.stroke();
+  g.fillStyle = "#9fb0aa"; g.fillText("N", cx - 7, 28);
+}
+
+function nayta(r) {
+  $("tulosKort").hidden = false;
+  const lk = luokka(r.acc, r.hajonta);
+  $("tarkkuus").textContent = "±" + r.acc.toFixed(1) + " m";
+  $("tarkkuus").className = "arvo " + lk;
+  $("arvio").textContent = TEKSTI[lk] + " (hajonta " + r.hajonta.toFixed(1) + " m, " + r.n + " näytettä)";
+  $("arvio").className = lk;
+  piirraKuva(r);
+}
+
+function paivitaLista() {
+  $("listaKort").hidden = mittaukset.length === 0;
+  const tb = $("lista"); tb.innerHTML = "";
+  mittaukset.forEach((m, i) => {
+    const tr = document.createElement("tr");
+    const d1 = i === 0 ? "-" : etaisyys(m, mittaukset[0]).toFixed(1) + " m";
+    [i + 1, "±" + m.acc.toFixed(1) + " m", m.hajonta.toFixed(1) + " m", m.n, d1].forEach(t => { const td = document.createElement("td"); td.textContent = t; tr.appendChild(td); });
+    tb.appendChild(tr);
+  });
+  try { localStorage.setItem("gps_mittaukset", JSON.stringify(mittaukset.map(m => ({ ...m, naytteet: undefined })))); } catch (e) {}
+}
+
+function lopetaKeruu(valmis) {
+  if (seuranta !== null) { navigator.geolocation.clearWatch(seuranta); seuranta = null; }
+  clearInterval(ajastin); ajastin = null;
+  if (lukko) { try { lukko.release(); } catch (e) {} lukko = null; }
+  $("mittaa").disabled = false; $("lopeta").disabled = true;
+  if (!valmis) { $("tila").textContent = "Keskeytetty."; return; }
+  if (nayte.length < 3) { $("tila").textContent = "Liian vähän näytteitä (" + nayte.length + "). Yritä uudelleen avoimessa paikassa."; return; }
+  const r = laske(nayte);
+  mittaukset.push({ aika: new Date().toISOString(), lat: r.lat, lon: r.lon, acc: r.acc, hajonta: r.hajonta, n: r.n });
+  $("tila").textContent = "Mittaus valmis.";
+  nayta(r); paivitaLista();
+}
+
+async function aloita() {
+  $("virhe").textContent = "";
+  if (!("geolocation" in navigator)) { $("virhe").textContent = "Tämä selain ei tue paikannusta."; return; }
+  kesto = parseInt($("kesto").value, 10); nayte = []; alkuAika = Date.now();
+  $("mittaa").disabled = true; $("lopeta").disabled = false;
+  $("tila").textContent = "Haetaan paikkaa...";
+  try { if (navigator.wakeLock) lukko = await navigator.wakeLock.request("screen"); } catch (e) { lukko = null; }
+  seuranta = navigator.geolocation.watchPosition(p => {
+    nayte.push({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }); $("virhe").textContent = "";
+  }, e => {
+    if (e.code === 1) { $("virhe").textContent = "Paikannuslupa evätty. Salli paikannus selaimen asetuksista ja yritä uudelleen."; lopetaKeruu(false); return; }
+    $("virhe").textContent = "Signaali heikko hetkellisesti (koodi " + e.code + "), jatketaan...";    // ohimenevä virhe: mittaus jatkuu
+  }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  ajastin = setInterval(() => {
+    const kulunut = (Date.now() - alkuAika) / 1000, jaljella = Math.max(0, Math.ceil(kesto - kulunut));
+    const viim = nayte.length ? nayte[nayte.length - 1].acc : null;
+    $("tila").textContent = "Mitataan: " + jaljella + " s jäljellä, " + nayte.length + " näytettä" + (viim !== null ? ", nyt ±" + viim.toFixed(1) + " m" : "");
+    if (kulunut >= kesto) lopetaKeruu(true);
+  }, 500);
+}
+
+$("mittaa").addEventListener("click", aloita);
+$("lopeta").addEventListener("click", () => lopetaKeruu(false));
+$("tyhjenna").addEventListener("click", () => { mittaukset = []; paivitaLista(); $("tulosKort").hidden = true; });
+$("kopioi").addEventListener("click", async () => {
+  const rivit = ["#\tlat\tlon\ttarkkuus_m\thajonta_m\tnaytteet\tetaisyys_1_m\taika"].concat(mittaukset.map((m, i) =>
+    [i + 1, m.lat.toFixed(7), m.lon.toFixed(7), m.acc.toFixed(1), m.hajonta.toFixed(1), m.n, i === 0 ? "-" : etaisyys(m, mittaukset[0]).toFixed(1), m.aika].join("\t")));
+  const teksti = rivit.join("\n");
+  try { await navigator.clipboard.writeText(teksti); $("kopioitu").textContent = "Kopioitu leikepöydälle."; }
+  catch (e) { $("kopioitu").textContent = "Kopiointi ei onnistunut. Valitse teksti käsin."; }
+});
+paivitaLista();
+</script>
+</body>
+</html>
