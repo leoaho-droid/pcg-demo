@@ -317,19 +317,27 @@ $("live").addEventListener("click",()=>{
   if($("peite").classList.contains("auki")) piirraKartta();
 });
 let seuranta=null;
-$("gps").addEventListener("click",()=>{
+function gpsAloita(){                              // käynnistyy itsestään sivun avautuessa (lupakysely selaimelta); nappi yrittää uudelleen
   const h=$("gpshuom");
+  if(seuranta!==null) return;
   if(!("geolocation" in navigator)){h.textContent="Tämä selain ei tarjoa paikannusta. Käytä liukusäädintä.";return}
   try{
+    h.textContent="Haetaan paikkaa...";
     seuranta=navigator.geolocation.watchPosition(pos=>{
       const q=geoPx(pos.coords.latitude,pos.coords.longitude);
       if(q.m>700){h.textContent="Et ole kentällä (matka reiän 1 viheriöön "+Math.round(q.m)+" m). Käytä liukusäädintä.";tila.gps=false;return}
       tila.gps=true; tila.gpsPx=q.px; tila.d=q.m; h.textContent="Paikannus päällä, tarkkuus noin "+Math.round(pos.coords.accuracy)+" m."; paivita();
-    },err=>{h.textContent="Paikannus ei ole käytössä tässä näkymässä ("+(err&&err.message?err.message:"ei lupaa")+"). Käytä liukusäädintä.";tila.gps=false},{enableHighAccuracy:true,maximumAge:2000});
-  }catch(e){h.textContent="Paikannus ei ole käytettävissä. Käytä liukusäädintä."}
-});
+    },err=>{
+      if(err&&err.code===1){navigator.geolocation.clearWatch(seuranta); seuranta=null; h.textContent="Paikannuslupa evätty. Salli paikannus selaimen asetuksista ja paina nappia, tai käytä liukusäädintä."}
+      else h.textContent="Signaali heikko hetkellisesti, jatketaan... (liukusäädin toimii aina)";
+      tila.gps=false;
+    },{enableHighAccuracy:true,maximumAge:2000});
+  }catch(e){h.textContent="Paikannus ei ole käytettävissä. Käytä liukusäädintä.";seuranta=null}
+}
+$("gps").addEventListener("click",gpsAloita);
 
 piirraTiit(); paivita();
+gpsAloita();
 </script>
 </body>
 </html>
