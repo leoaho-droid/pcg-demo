@@ -14,7 +14,7 @@
   .merkki{font-size:13px;border-radius:999px;padding:4px 12px;background:#3a3320;color:var(--keltainen);border:1px solid #5a4d25;white-space:nowrap}
   .merkki.oikea{background:#1f3328;color:var(--vihrea);border-color:#2f5a42}
   .valinta{display:flex;gap:8px;margin:6px 0 8px}
-  .valinta button{flex:1;min-height:42px;font-size:14px;margin:0}
+  .valinta button{flex:1;min-height:42px;font-size:14px;margin:0;padding:8px 6px}
   .valinta button.on{background:#2a3a35;border-color:#4a6a5e;font-weight:600}
   .kort{background:var(--kort);border:1px solid var(--reuna);border-radius:14px;padding:10px 12px;margin:10px 0}
   .kort h2{font-size:13px;font-weight:600;color:var(--himmea);letter-spacing:.05em;margin:0 0 6px;text-transform:uppercase}
@@ -72,8 +72,8 @@
     <div class="pieni">Demotiipaikan keskikohta on se kohta, jossa nyt seisot. Kävele merkin kohdalle ja mittaa: piste ilmestyy kuvaan oikeaan suuntaan ja etäisyydelle.</div>
   </div>
   <div id="osaAlku" hidden>
-    <div class="pieni" style="margin:2px 0 4px">Mittaa aina sama merkki: <b>vasen tai oikea</b> (katsottuna tiiltä väylää kohti). Pidä puoli samana, niin vertailu pysyy tasaisena.</div>
-    <div class="valinta" id="puoli"><button data-p="V">Vasen merkki</button><button data-p="O">Oikea merkki</button></div>
+    <div class="pieni" style="margin:2px 0 4px">Mittaa aina samalla tavalla: <b>vasen merkki, oikea merkki tai merkkien keskeltä</b> (katsottuna tiiltä väylää kohti). Pidä tapa samana, niin vertailu pysyy tasaisena.</div>
+    <div class="valinta" id="puoli"><button data-p="V">Vasen merkki</button><button data-p="K">Keskeltä</button><button data-p="O">Oikea merkki</button></div>
     <button id="mittaa" class="paa">Mittaa tiimerkki</button>
     <div class="rivi"><button id="simuloi" class="toinen pien">Napauta paikka kuvasta (ei GPS:ää)</button>
       <select id="kesto" aria-label="Mittausaika"><option value="10">10 s</option><option value="15" selected>15 s</option><option value="30">30 s</option></select></div>
@@ -96,7 +96,7 @@
     <button id="siirra" class="toinen pien">Siirrä demotii tähän (GPS)</button>
     <button id="nollaa" class="toinen pien">Nollaa tämä näkymä</button></details>
 
-  <p class="pieni">Karttapohja &copy; OpenStreetMap-tekijät, tarkistetaan maastossa keväällä. Mitataan aina sama merkki, vasen tai oikea. Vertailupiste = virallinen pituus (slope-luokitus) mitattuna viheriön keskipisteestä pelilinjaa pitkin. Paikkatieto käsitellään vain tässä puhelimessa. Rajat ovat alkuarvoja ja katsotaan keväällä.</p>
+  <p class="pieni">Karttapohja &copy; OpenStreetMap-tekijät, tarkistetaan maastossa keväällä. Mitataan aina samalla tavalla: vasen merkki, oikea merkki tai keskeltä. Vertailupiste = virallinen pituus (slope-luokitus) mitattuna viheriön keskipisteestä pelilinjaa pitkin. Paikkatieto käsitellään vain tässä puhelimessa. Rajat ovat alkuarvoja ja katsotaan keväällä.</p>
 </main>
 
 <script>
@@ -123,7 +123,7 @@ try { const d = JSON.parse(localStorage.getItem("tiit_data") || "null"); if (d &
 const tallenna = () => { try { localStorage.setItem("tiit_data", JSON.stringify(DATA)); } catch (e) {} };
 const S = { tila: "alku", ehdokas: null, elava: null, simuloi: false, viesti: "", koko: false };
 const demo = () => DATA.moodi === "demo";
-const PUOLI = { V: "vasen", O: "oikea" };
+const PUOLI = { V: "vasen merkki", K: "merkkien keskikohta", O: "oikea merkki" };
 const O = () => demo() ? DATA.demo.anchor : OIKEA_O;
 const tiiData = t => { const m = demo() ? DATA.demo : DATA.oikea; m.tees[t] = m.tees[t] || { loki: [] }; return m.tees[t]; };
 const nyt = t => { const l = tiiData(t).loki; return l.length ? l[l.length-1] : null; };
@@ -211,7 +211,7 @@ function arvioi(e, t) {
   if (e.acc > RAJA_TARKKUUS) w.push("Puhelimen tarkkuusarvio ±" + fmt(e.acc) + " m on yli rajan (" + fmt(RAJA_TARKKUUS, 0) + " m).");
   if (e.hajonta > RAJA_HAJONTA) w.push("Näytteet hajosivat (" + fmt(e.hajonta) + " m).");
   if (Math.abs(d) > RAJA_POIKKEAMA_M) w.push("Piste on " + fmt(Math.abs(d), 0) + " m " + (d > 0 ? "taaempana" : "edempänä") + " kuin vertailupiste (raja " + RAJA_POIKKEAMA_M + " m).");
-  const ed = nyt(t); if (ed && ed.puoli && ed.puoli !== DATA.puoli) w.push("Viimeksi mitattiin " + PUOLI[ed.puoli] + " merkki, nyt valittu " + PUOLI[DATA.puoli] + ". Pidä sama puoli, niin vertailu pysyy tasaisena.");
+  const ed = nyt(t); if (ed && ed.puoli && ed.puoli !== DATA.puoli) w.push("Viimeksi mitattiin: " + PUOLI[ed.puoli] + ", nyt valittu: " + PUOLI[DATA.puoli] + ". Pidä sama mittaustapa, niin vertailu pysyy tasaisena.");
   const z = toZ(e, Od)[1]; let lahin = t, lv = Math.abs(z - refZ(t)[1]);
   TEES.forEach(q => { const v = Math.abs(z - refZ(q)[1]); if (v < lv - 1.5*Z) { lv = v; lahin = q; } });
   if (lahin !== t) w.push("Piste on lähempänä tiin " + lahin + " vertailupistettä. Onko valittu oikea tii?");
