@@ -83,14 +83,18 @@ body{display:flex;justify-content:center}
 .peite header{display:flex;justify-content:space-between;align-items:center;padding:max(12px,env(safe-area-inset-top)) 16px 10px;gap:12px}
 .peite header b{font-size:20px;letter-spacing:.02em;color:#9db0ad}
 .peite header span{color:var(--himmea);font-size:14px}
+.ylanapit{display:flex;align-items:center;gap:8px}
+.pikku{background:var(--kortti);border:1px solid var(--viiva);color:var(--teksti);border-radius:12px;height:44px;padding:0 12px;font:inherit;font-size:14px;cursor:pointer}
+.pikku.paalla{border-color:#e7c86a;color:#f0d57a}
 .sulje{background:var(--kortti);border:1px solid var(--viiva);color:var(--teksti);border-radius:12px;width:44px;height:44px;font-size:22px;cursor:pointer}
+.kartta.muokkaus canvas{touch-action:none}
 .kartta{flex:1;position:relative;margin:0 10px;border-radius:18px;overflow:hidden;background:#091011;min-height:0}
 canvas{width:100%;height:100%;display:block}
 .laskuri{height:3px;background:var(--viiva);margin:10px 16px max(14px,env(safe-area-inset-bottom));border-radius:2px;overflow:hidden}
 .laskuri i{display:block;height:100%;width:100%;background:var(--haamu);transform-origin:left;opacity:.6}
 </style>
 <div class="peite" id="peite" role="dialog" aria-label="Kenttäkartta">
-  <header><div><b>REIKÄ 1</b> <span id="otsikkoetaisyys"></span></div><button class="sulje" id="sulje" aria-label="Sulje">×</button></header>
+  <header><div><b>REIKÄ 1</b> <span id="otsikkoetaisyys"></span></div><div class="ylanapit"><button class="pikku" id="jakonollaus" type="button" style="display:none">Nollaa</button><button class="pikku" id="jakonappi" type="button" style="display:none">Säädä jako</button><button class="sulje" id="sulje" aria-label="Sulje">×</button></div></header>
   <div class="kartta"><canvas id="kanvas"></canvas></div>
   <div class="laskuri"><i id="laskuri"></i></div>
 </div>
@@ -104,8 +108,9 @@ const ROUTE = [[95.2, 261.5], [97.4, 260.8], [99.6, 260.0], [101.8, 259.3], [104
 const GEO = {"lat0": 64.816333, "lon0": 24.7435346, "ang": 48.34240659124499, "minx": -302.96077153890496, "maxy": 92.73161676999538, "PAD": 20, "PPM": 2.32};
 const KULMA = {"alku": [413, 92], "risteys": [537, 153]};
 const VP = {"zoom_ppm": 10.1, "keski": [350.0, 303.0], "koko": [700, 1010], "syvyys_m": 30, "esteet": [{"nimi": "bunkkeri", "kartta": [776.4, 231.3], "zoom": [173.8, 286.0], "r_m": 3.9}, {"nimi": "bunkkeri", "kartta": [710.6, 259.8], "zoom": [443.6, 442.9], "r_m": 4.4}], "puut": [{"nimi": "M\u00e4nty (viheri\u00f6n vasen puoli)", "kartta": [745.1, 220.9], "zoom": [218.6, 422.6], "r_m": 3.0, "korkea": true, "id": 0}], "keski_kartta": [749.3, 261.5], "matriisi": [[-2.584075, 3.50358], [-3.50358, -2.584075]]};                      // viheriön pystykuva (pelilinja ylöspäin): esteet, puut, matriisi
+// JOKAISELLA viheriöllä on oma ääriviiva, pelisuunta ja oma jako: tähän reikään (id) tallennetaan omat jakoviivat. Oletus = kolmannekset, säädettävissä griinikohtaisesti
 // viheriön ääriviiva ja rajaava laatikko approach-kuvan pikseleinä (pelilinja ylöspäin: etu = alhaalla, taka = ylhäällä), 3 x 3 -ruudukkoa varten
-const VIHERIO = {"poly": [[317,176],[301,179],[284,188],[257,214],[248,226],[240,243],[232,271],[227,308],[227,335],[230,352],[235,363],[252,382],[265,390],[287,398],[306,402],[327,403],[353,399],[374,392],[401,379],[424,363],[441,347],[460,321],[467,304],[469,287],[464,265],[456,249],[446,235],[419,210],[400,198],[380,189],[350,180]], "bbox": [227, 176, 469, 403]};
+const VIHERIO = {"id": "reika1", "poly": [[317,176],[301,179],[284,188],[257,214],[248,226],[240,243],[232,271],[227,308],[227,335],[230,352],[235,363],[252,382],[265,390],[287,398],[306,402],[327,403],[353,399],[374,392],[401,379],[424,363],[441,347],[460,321],[467,304],[469,287],[464,265],[456,249],[446,235],[419,210],[400,198],[380,189],[350,180]], "bbox": [227, 176, 469, 403]};
 const RUUDUT = [["vasen taka","keskellä takana","oikea taka"],["vasen keskellä","keskellä","oikea keskellä"],["vasen etu","keskellä edellä","oikea etu"]];   // nimet kokonaan; ruudussa jaetaan kahdelle riville   // rivi: taka, keski, etu; sarake: vasen, keski, oikea
 const LAHELLA_RAJA = 70;                // väylällä alle tämän (m), pystyasennossa: approach-näkymä
 const KUVA_X = 2;                       // karttakuva on kaksinkertainen (x2) reitin pikseleihin nähden
@@ -211,24 +216,34 @@ function kosketusVihje(g,W,H,S){
   g.fillText(KOSK?"napauta merkkiä: poista":"napauta karttaa: matka",W-10*S,H-10*S); g.textAlign="left";
 }
 
+// ---- viheriön jako: jakoviivat ovat osuuksia laatikosta; x vasemmalta oikealle, y takaa (0) etuun (1). Jokaisella griinillä oma tallennus ----
+const JAKO_AVAIN = "pcg_jako_"+VIHERIO.id;
+function jakoOletus(){return {x:[1/3,2/3], y:[1/3,2/3]}}
+function jakoLataa(){try{const j=JSON.parse(localStorage.getItem(JAKO_AVAIN)); if(j&&j.x&&j.y&&j.x.length===2&&j.y.length===2&&j.x[0]<j.x[1]&&j.y[0]<j.y[1]&&j.x[0]>0&&j.y[0]>0&&j.x[1]<1&&j.y[1]<1) return j}catch(e){} return jakoOletus()}
+function jakoTallenna(){try{localStorage.setItem(JAKO_AVAIN,JSON.stringify(JAKO))}catch(e){}}
+let JAKO = jakoLataa(), JAKOMUOKKAUS = false, RUUDUKKO = null, VETO = null;
 function ruutuKohteelle(q){const B=VIHERIO.bbox, u=(q[0]-B[0])/(B[2]-B[0]), v=(q[1]-B[1])/(B[3]-B[1]);
-  return [Math.max(0,Math.min(2,Math.floor(v*3))), Math.max(0,Math.min(2,Math.floor(u*3)))]}
+  const os=(t,r)=>t<r[0]?0:t<r[1]?1:2; return [os(v,JAKO.y), os(u,JAKO.x)]}
 function piirraRuudukko(g,Z,S,kz){            // 9 ruudun hiusristikko viheriölle; päivän reiän ruutu korostetaan
-  const B=VIHERIO.bbox, a=Z([B[0],B[1]]), b=Z([B[2],B[3]]), w=(b[0]-a[0])/3, h=(b[1]-a[1])/3;
-  const kohde=tila.live?ruutuKohteelle(kz):null;
+  const B=VIHERIO.bbox, a=Z([B[0],B[1]]), b=Z([B[2],B[3]]), W0=b[0]-a[0], H0=b[1]-a[1];
+  const xs=[0,JAKO.x[0],JAKO.x[1],1].map(f=>a[0]+f*W0), ys=[0,JAKO.y[0],JAKO.y[1],1].map(f=>a[1]+f*H0);
+  RUUDUKKO={a,b,S};
+  const kohde=tila.live?ruutuKohteelle(kz):null, muok=JAKOMUOKKAUS;
   g.save(); g.beginPath(); VIHERIO.poly.forEach((q,i)=>{const z=Z(q); i?g.lineTo(z[0],z[1]):g.moveTo(z[0],z[1])}); g.closePath();
   g.strokeStyle="rgba(255,255,255,.55)"; g.lineWidth=1.5*S; g.stroke(); g.clip();
-  if(kohde){g.fillStyle="rgba(255,214,90,.28)"; g.fillRect(a[0]+kohde[1]*w,a[1]+kohde[0]*h,w,h)}
-  g.strokeStyle="rgba(255,255,255,.75)"; g.lineWidth=1*S; g.beginPath();
-  for(let i=1;i<3;i++){g.moveTo(a[0]+i*w,a[1]); g.lineTo(a[0]+i*w,b[1]); g.moveTo(a[0],a[1]+i*h); g.lineTo(b[0],a[1]+i*h)}
+  if(kohde){g.fillStyle="rgba(255,214,90,.28)"; g.fillRect(xs[kohde[1]],ys[kohde[0]],xs[kohde[1]+1]-xs[kohde[1]],ys[kohde[0]+1]-ys[kohde[0]])}
+  g.strokeStyle=muok?"rgba(255,226,130,.95)":"rgba(255,255,255,.75)"; g.lineWidth=(muok?2:1)*S; g.beginPath();
+  for(const i of [1,2]){g.moveTo(xs[i],a[1]); g.lineTo(xs[i],b[1]); g.moveTo(a[0],ys[i]); g.lineTo(b[0],ys[i])}
   g.stroke(); g.restore();
+  if(muok){g.fillStyle="rgba(255,226,130,.98)"; g.strokeStyle="#0b0f10"; g.lineWidth=2*S;
+    for(const i of [1,2]){for(const q of [[xs[i],a[1]],[xs[i],b[1]],[a[0],ys[i]],[b[0],ys[i]]]){g.beginPath(); g.arc(q[0],q[1],8*S,0,7); g.fill(); g.stroke()}}}
   g.font=(11*S)+"px "+getComputedStyle(document.body).fontFamily; g.textAlign="center"; g.textBaseline="middle";
   const varaukset=[];
   for(let r=0;r<3;r++) for(let c=0;c<3;c++){const on=kohde&&kohde[0]===r&&kohde[1]===c;
     g.fillStyle=on?"rgba(255,226,130,.98)":"rgba(255,255,255,.62)";
-    const rivit=RUUDUT[r][c].split(" "), lh=12*S, y0=a[1]+(r+.5)*h-(rivit.length-1)*lh/2;
-    rivit.forEach((t,i)=>g.fillText(t,a[0]+(c+.5)*w,y0+i*lh));
-    const lw=Math.max(...rivit.map(t=>g.measureText(t).width))+6*S; varaukset.push({x:a[0]+(c+.5)*w-lw/2,y:y0-lh/2,w:lw,h:rivit.length*lh})}
+    const rivit=RUUDUT[r][c].split(" "), lh=12*S, cx=(xs[c]+xs[c+1])/2, y0=(ys[r]+ys[r+1])/2-(rivit.length-1)*lh/2;
+    rivit.forEach((t,i)=>g.fillText(t,cx,y0+i*lh));
+    const lw=Math.max(...rivit.map(t=>g.measureText(t).width))+6*S; varaukset.push({x:cx-lw/2,y:y0-lh/2,w:lw,h:rivit.length*lh})}
   g.textAlign="start"; return varaukset;        // nimien paikat, joita chipit väistävät
 }
 function piirraLahella(g,W,H,S){
@@ -285,7 +300,8 @@ function piirraKartta(){
   const cx=(p[0]+viheri[0])/2, cy=(p[1]+viheri[1])/2;
   const etaPx=Math.hypot(p[0]-viheri[0],p[1]-viheri[1]);
   const pysty=H>W*1.15;                           // pystyasento: väylä käännetään pystyyn, tii alhaalla ja viheriö ylhäällä
-  if(pysty && !tiiAlueella() && tila.d<=LAHELLA_RAJA && vpkuva.complete && vpkuva.naturalWidth){piirraLahella(g,W,H,dpr);return}   // lähellä viheriötä: approach-näkymä
+  if(pysty && !tiiAlueella() && tila.d<=LAHELLA_RAJA && vpkuva.complete && vpkuva.naturalWidth){$("jakonappi").style.display=""; piirraLahella(g,W,H,dpr);return}
+  $("jakonappi").style.display="none"; $("jakonollaus").style.display="none"; if(JAKOMUOKKAUS){JAKOMUOKKAUS=false; $("jakonappi").textContent="Säädä jako"}   // lähellä viheriötä: approach-näkymä
   const th=pysty?-Math.PI/2:0, co=Math.cos(th), si=Math.sin(th);
   const pit=Math.max(260, etaPx*1.5);             // näkyvä pituus reitin pikseleinä
   const m=pysty?Math.min(H/pit, W/200):W/pit;
@@ -350,19 +366,42 @@ function avaa(){
   KOSK=null; $("peite").classList.add("auki"); tila.avattu=Date.now(); piirraKartta();
   clearInterval(laskuriAjastin);
   laskuriAjastin=setInterval(()=>{
+    if(JAKOMUOKKAUS) tila.avattu=Date.now();
     const kulunut=(Date.now()-tila.avattu)/1000, osa=Math.max(0,1-kulunut/AUTO_SULKU_S);
     $("laskuri").style.transform="scaleX("+osa+")"; if(osa<=0) sulje();
   },200);
 }
-function sulje(){KOSK=null; clearInterval(laskuriAjastin); $("peite").classList.remove("auki")}
+function sulje(){if(JAKOMUOKKAUS){JAKOMUOKKAUS=false; document.querySelector(".kartta").classList.remove("muokkaus"); $("jakonappi").textContent="Säädä jako"; $("jakonappi").classList.remove("paalla"); $("jakonollaus").style.display="none"} KOSK=null; clearInterval(laskuriAjastin); $("peite").classList.remove("auki")}
 $("avaa").addEventListener("click",avaa);
 $("sulje").addEventListener("click",sulje);
 $("kanvas").addEventListener("pointerdown",()=>{tila.avattu=Date.now()});
 $("kanvas").addEventListener("click",ev=>{
-  if(!KAYT) return; const c=$("kanvas"), r=c.getBoundingClientRect(), x=(ev.clientX-r.left)*c.width/r.width, y=(ev.clientY-r.top)*c.height/r.height, dpr=window.devicePixelRatio||1;
+  if(!KAYT||JAKOMUOKKAUS) return; const c=$("kanvas"), r=c.getBoundingClientRect(), x=(ev.clientX-r.left)*c.width/r.width, y=(ev.clientY-r.top)*c.height/r.height, dpr=window.devicePixelRatio||1;
   if(KOSK){const q=KAYT.naytolle(KOSK); if(Math.hypot(q[0]-x,q[1]-y)<30*dpr){KOSK=null; piirraKartta(); return}}   // merkin napautus poistaa sen
   KOSK=KAYT.kartalle([x,y]); piirraKartta();
 });
+
+// ---- viheriön jakoviivojen säätö: vedä viivaa; tallentuu tälle griinille ----
+function jakoTila(paalla){JAKOMUOKKAUS=paalla; $("jakonappi").textContent=paalla?"Valmis":"Säädä jako"; $("jakonappi").classList.toggle("paalla",paalla); $("jakonollaus").style.display=paalla?"":"none"; KOSK=null; document.querySelector(".kartta").classList.toggle("muokkaus",paalla); tila.avattu=Date.now(); piirraKartta()}
+$("jakonappi").addEventListener("click",()=>jakoTila(!JAKOMUOKKAUS));
+$("jakonollaus").addEventListener("click",()=>{JAKO=jakoOletus(); jakoTallenna(); piirraKartta()});
+function kanvasPiste(ev){const c=$("kanvas"), r=c.getBoundingClientRect(); return [(ev.clientX-r.left)*c.width/r.width, (ev.clientY-r.top)*c.height/r.height]}
+$("kanvas").addEventListener("pointerdown",ev=>{
+  if(!JAKOMUOKKAUS||!RUUDUKKO) return; const [x,y]=kanvasPiste(ev), {a,b,S}=RUUDUKKO, raja=30*S; let paras=null, pd=raja;
+  for(const i of [0,1]){
+    const vx=a[0]+JAKO.x[i]*(b[0]-a[0]), hy=a[1]+JAKO.y[i]*(b[1]-a[1]);
+    if(y>a[1]-raja&&y<b[1]+raja&&Math.abs(x-vx)<pd){pd=Math.abs(x-vx); paras={k:"x",i}}
+    if(x>a[0]-raja&&x<b[0]+raja&&Math.abs(y-hy)<pd){pd=Math.abs(y-hy); paras={k:"y",i}}
+  }
+  if(paras){VETO=paras; $("kanvas").setPointerCapture(ev.pointerId); ev.preventDefault()}
+});
+$("kanvas").addEventListener("pointermove",ev=>{
+  if(!VETO||!RUUDUKKO) return; const [x,y]=kanvasPiste(ev), {a,b}=RUUDUKKO, v=VETO, ero=0.12;
+  const f=v.k==="x"?(x-a[0])/(b[0]-a[0]):(y-a[1])/(b[1]-a[1]), arr=JAKO[v.k];
+  arr[v.i]=Math.max(v.i===0?ero:arr[0]+ero, Math.min(v.i===0?arr[1]-ero:1-ero, f)); tila.avattu=Date.now(); piirraKartta();
+});
+function vetoLopeta(){if(VETO){VETO=null; jakoTallenna()}}
+$("kanvas").addEventListener("pointerup",vetoLopeta); $("kanvas").addEventListener("pointercancel",vetoLopeta);
 window.addEventListener("keydown",e=>{if(e.key==="Escape")sulje()});
 window.addEventListener("resize",()=>{if($("peite").classList.contains("auki"))piirraKartta()});
 kuva.addEventListener("load",()=>{if($("peite").classList.contains("auki"))piirraKartta()});
