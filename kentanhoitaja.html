@@ -28,6 +28,8 @@
   .ok{background:#16281f;border:1px solid #2f5a42;color:#a9d8b4;border-radius:12px;padding:10px 12px;margin:8px 0;font-size:14px}
   .rivi{display:flex;gap:10px;align-items:center}
   select{font:inherit;background:#1f2e2a;color:var(--teksti);border:1px solid var(--reuna);border-radius:10px;padding:8px;min-height:44px}
+  .ruutu{background:#2a3a35;border:1px solid #4a6a5e;border-radius:12px;padding:8px 12px;margin:8px 0;font-size:15px}
+  canvas.muokkaus{touch-action:none}
   .pieni{font-size:12px;color:var(--himmea)}
   .kort{background:var(--kort);border:1px solid var(--reuna);border-radius:14px;padding:6px 14px;margin:14px 0}
   summary{padding:10px 0;color:var(--himmea);font-size:14px}
@@ -47,6 +49,7 @@
   </div>
   <div id="info" class="info" aria-live="polite"></div>
   <canvas id="kuva" width="720" height="960" role="img" aria-label="Viheriö ja reikäpaikat"></canvas>
+  <div class="rivi"><button id="jakonappi" class="toinen pien" type="button">Säädä viheriön jako</button><button id="jakonollaus" class="toinen pien" type="button" hidden>Nollaa jako</button></div>
 
   <div id="osaAseta" hidden>
     <button id="aseta" class="paa">Aseta demogriini tähän</button>
@@ -73,7 +76,7 @@
 
   <details class="kort" id="loki">
     <summary>Loki ja työkalut</summary>
-    <table><thead><tr><th>Aika</th><th>Tarkkuus</th><th>Siirto edell.</th></tr></thead><tbody id="lokiRivit"></tbody></table>
+    <table><thead><tr><th>Aika</th><th>Tarkkuus</th><th>Siirto edell.</th><th>Ruutu</th></tr></thead><tbody id="lokiRivit"></tbody></table>
     <button id="siemen" class="toinen pien">Täytä esimerkkihistoria</button>
     <button id="siirra" class="toinen pien">Siirrä demogriini tähän (GPS)</button>
     <button id="nollaa" class="toinen pien">Nollaa tämä näkymä</button>
@@ -153,6 +156,42 @@ function viherilla(p, A) {
   return "ulkona";
 }
 
+
+/* ---------- viheriön 9 ruudun jako (jokaisella griinillä oma ääriviiva ja oma jako; sama tallennus kuin pelaajan kartassa) ---------- */
+const VIHERIO = {"id": "reika1", "poly": [[317,176],[301,179],[284,188],[257,214],[248,226],[240,243],[232,271],[227,308],[227,335],[230,352],[235,363],[252,382],[265,390],[287,398],[306,402],[327,403],[353,399],[374,392],[401,379],[424,363],[441,347],[460,321],[467,304],[469,287],[464,265],[456,249],[446,235],[419,210],[400,198],[380,189],[350,180]], "bbox": [227, 176, 469, 403]};
+const RUUDUT = [["vasen taka","keskellä takana","oikea taka"],["vasen keskellä","keskellä","oikea keskellä"],["vasen etu","keskellä edellä","oikea etu"]];   // nimet kokonaan; ruudussa jaetaan kahdelle riville   // rivi: taka, keski, etu; sarake: vasen, keski, oikea
+const JAKO_AVAIN = "pcg_jako_"+VIHERIO.id;
+function jakoOletus() { return { x: [1/3, 2/3], y: [1/3, 2/3] }; }
+function jakoLataa() { try { const j = JSON.parse(localStorage.getItem(JAKO_AVAIN)); if (j && j.x && j.y && j.x.length === 2 && j.y.length === 2 && j.x[0] < j.x[1] && j.y[0] < j.y[1] && j.x[0] > 0 && j.y[0] > 0 && j.x[1] < 1 && j.y[1] < 1) return j; } catch (e) {} return jakoOletus(); }
+function jakoTallenna() { try { localStorage.setItem(JAKO_AVAIN, JSON.stringify(JAKO)); } catch (e) {} }
+let JAKO = jakoLataa(), JAKOMUOKKAUS = false, RUUDUKKO = null, VETO = null;
+function ruutuKohteelle(q) {                        // q = lähikuvan pikseli; palauttaa [rivi (0 taka..2 etu), sarake (0 vasen..2 oikea)]
+  const B = VIHERIO.bbox, u = (q[0]-B[0])/(B[2]-B[0]), v = (q[1]-B[1])/(B[3]-B[1]), os = (t, r) => t < r[0] ? 0 : t < r[1] ? 1 : 2;
+  return [os(v, JAKO.y), os(u, JAKO.x)];
+}
+function ruutuNimi(p) { const A = ankkuri(); if (!A || !p) return ""; const k = ruutuKohteelle(toZ(p, A)); return RUUDUT[k[0]][k[1]]; }
+function piirraRuudukko(g, sc, K, uusi, nyk) {      // hiusristikko viheriölle; uuden paikan ruutu keltaisella, nykyisen lipun ruutu himmeästi
+  const B = VIHERIO.bbox, a = sc([B[0], B[1]]), b = sc([B[2], B[3]]), W0 = b[0]-a[0], H0 = b[1]-a[1];
+  const xs = [0, JAKO.x[0], JAKO.x[1], 1].map(f => a[0] + f*W0), ys = [0, JAKO.y[0], JAKO.y[1], 1].map(f => a[1] + f*H0), muok = JAKOMUOKKAUS;
+  RUUDUKKO = { a, b };
+  g.save(); g.beginPath(); VIHERIO.poly.forEach((q, i) => { const z = sc(q); i ? g.lineTo(z[0], z[1]) : g.moveTo(z[0], z[1]); }); g.closePath();
+  g.strokeStyle = "rgba(255,255,255,.6)"; g.lineWidth = 2*K; g.stroke(); g.clip();
+  const ruutu = (k, vari) => { g.fillStyle = vari; g.fillRect(xs[k[1]], ys[k[0]], xs[k[1]+1]-xs[k[1]], ys[k[0]+1]-ys[k[0]]); };
+  if (nyk) ruutu(nyk, "rgba(255,255,255,.14)");
+  if (uusi) ruutu(uusi, "rgba(255,215,90,.30)");
+  g.strokeStyle = muok ? "rgba(255,226,130,.95)" : "rgba(255,255,255,.75)"; g.lineWidth = (muok ? 3 : 1.5)*K; g.beginPath();
+  for (const i of [1, 2]) { g.moveTo(xs[i], a[1]); g.lineTo(xs[i], b[1]); g.moveTo(a[0], ys[i]); g.lineTo(b[0], ys[i]); }
+  g.stroke(); g.restore();
+  if (muok) { g.fillStyle = "rgba(255,226,130,.98)"; g.strokeStyle = "#0b0f10"; g.lineWidth = 2.5*K;
+    for (const i of [1, 2]) for (const q of [[xs[i], a[1]], [xs[i], b[1]], [a[0], ys[i]], [b[0], ys[i]]]) { g.beginPath(); g.arc(q[0], q[1], 11*K, 0, 7); g.fill(); g.stroke(); } }
+  g.font = (18*K) + "px system-ui,sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+    const on = uusi && uusi[0] === r && uusi[1] === c; g.fillStyle = on ? "rgba(255,226,130,.98)" : "rgba(255,255,255,.62)";
+    const rivit = RUUDUT[r][c].split(" "), lh = 20*K, cx = (xs[c]+xs[c+1])/2, y0 = (ys[r]+ys[r+1])/2 - (rivit.length-1)*lh/2;
+    rivit.forEach((t, i) => g.fillText(t, cx, y0 + i*lh));
+  }
+  g.textAlign = "start"; g.textBaseline = "alphabetic";
+}
 /* ---------- piirto ---------- */
 const cv = $("kuva"), W = cv.width, H = cv.height, K = W/720;
 function piirra() {
@@ -169,6 +208,7 @@ function piirra() {
   const sc = z => [W/2 + s*(z[0]-vcx), H/2 + s*(z[1]-vcy)];
   cv._tr = { s, vcx, vcy };
   g.save(); g.imageSmoothingQuality = "high"; g.translate(W/2 - s*vcx, H/2 - s*vcy); g.scale(s, s); g.drawImage(kuva, 0, 0); g.restore();
+  piirraRuudukko(g, sc, K, A && S.ehdokas ? ruutuKohteelle(toZ(S.ehdokas, A)) : null, A && nyt ? ruutuKohteelle(toZ(nyt, A)) : null);
   const teksti = (t, x, y, kok, vari) => { g.font = (kok*K) + "px system-ui,sans-serif"; g.lineWidth = 5*K; g.strokeStyle = "rgba(10,14,12,.85)"; g.strokeText(t, x, y); g.fillStyle = vari || "#eef2ef"; g.fillText(t, x, y); };
   if (!A) { teksti("Aseta ensin demogriini", W/2 - 150*K, H - 40*K, 26); }
   else {
@@ -240,14 +280,14 @@ function paivita() {
   let t = S.viesti;
   if (!t) {
     if (demo && !A) t = "Aloita asettamalla <b>demogriini</b> paikkaan, jossa seisot.";
-    else if (S.tila === "alku") { const n = nykyinen(); t = n ? "Nykyinen lippu asetettu <b>" + ika(n.aika) + "</b>. Mittaa uusi paikka, kun reikä on leikattu." : "Reiälle ei ole vielä lippua. Mittaa ensimmäinen paikka."; }
+    else if (S.tila === "alku") { const n = nykyinen(); t = n ? "Nykyinen lippu asetettu <b>" + ika(n.aika) + "</b> (<b>" + ruutuNimi(n) + "</b>). Mittaa uusi paikka, kun reikä on leikattu." : "Reiälle ei ole vielä lippua. Mittaa ensimmäinen paikka."; }
     else if (S.tila === "tulos") { const e = S.ehdokas; t = "Mittaus valmis · tarkkuus <b>±" + e.acc.toFixed(1) + " m</b>" + (e.sim ? " (simuloitu)" : "") + ". Tarkista paikka kuvasta."; }
   }
   $("info").innerHTML = t;
   if (S.tila === "tulos" && S.ehdokas) {
     const r = arvioi(S.ehdokas), el = $("varoitukset");
-    el.innerHTML = r.w.length ? '<div class="varo">Tarkista ennen hyväksyntää:<ul>' + r.w.map(x => "<li>" + x + "</li>").join("") + "</ul></div>"
-                              : '<div class="ok">✓ ' + (r.v === "sisalla" ? "Piste on viheriöllä" : "Piste on viheriön reunalla") + ', tarkkuus riittää, ruoholla on tilaa toipua.</div>';
+    el.innerHTML = '<div class="ruutu">Uusi paikka: <b>' + ruutuNimi(S.ehdokas) + '</b>' + (nykyinen() ? ' · nykyinen: <b>' + ruutuNimi(nykyinen()) + '</b>' : '') + '</div>' + (r.w.length ? '<div class="varo">Tarkista ennen hyväksyntää:<ul>' + r.w.map(x => "<li>" + x + "</li>").join("") + "</ul></div>"
+                              : '<div class="ok">✓ ' + (r.v === "sisalla" ? "Piste on viheriöllä" : "Piste on viheriön reunalla") + ', tarkkuus riittää, ruoholla on tilaa toipua.</div>');
     const varoitus = r.w.length > 0;
     $("hyvaksy").textContent = varoitus ? "Hyväksy silti" : "Hyväksy ja lähetä";
     $("hyvaksy").className = varoitus ? "toinen" : "paa"; $("uusi").className = varoitus ? "paa" : "toinen";
@@ -257,10 +297,10 @@ function paivita() {
   const l = lokiNyt();
   l.slice().reverse().forEach((e, i) => {
     const edel = l[l.length-2-i], tr = document.createElement("tr");
-    [new Date(e.aika).toLocaleString("fi-FI", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }) + (i === 0 ? " (nyt)" : ""), "±" + e.acc.toFixed(1) + " m", edel ? etaisyys(e, edel).toFixed(1) + " m" : "-"].forEach(x => { const td = document.createElement("td"); td.textContent = x; tr.appendChild(td); });
+    [new Date(e.aika).toLocaleString("fi-FI", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }) + (i === 0 ? " (nyt)" : ""), "±" + e.acc.toFixed(1) + " m", edel ? etaisyys(e, edel).toFixed(1) + " m" : "-", ruutuNimi(e)].forEach(x => { const td = document.createElement("td"); td.textContent = x; tr.appendChild(td); });
     tb.appendChild(tr);
   });
-  if (!l.length) { const tr = document.createElement("tr"), td = document.createElement("td"); td.colSpan = 3; td.textContent = "Ei vielä hyväksyttyjä paikkoja."; tr.appendChild(td); tb.appendChild(tr); }
+  if (!l.length) { const tr = document.createElement("tr"), td = document.createElement("td"); td.colSpan = 4; td.textContent = "Ei vielä hyväksyttyjä paikkoja."; tr.appendChild(td); tb.appendChild(tr); }
   piirra();
 }
 function viesti(t, ms) { S.viesti = t; paivita(); if (ms) setTimeout(() => { if (S.viesti === t) { S.viesti = ""; paivita(); } }, ms); }
@@ -336,11 +376,32 @@ $("hyvaksy").onclick = () => {
   viesti("Hyväksytty. Uusi lippu on voimassa ja vanha siirtyi historiaan. <b>Demo: mitään ei lähetetty.</b>", 8000);
 };
 cv.addEventListener("click", ev => {
-  if (!S.simuloi || !cv._tr || !ankkuri() || S.tila !== "alku") return;
+  if (JAKOMUOKKAUS || !S.simuloi || !cv._tr || !ankkuri() || S.tila !== "alku") return;
   const r = cv.getBoundingClientRect(), x = (ev.clientX-r.left)/r.width*W, y = (ev.clientY-r.top)/r.height*H, t = cv._tr;
   const z = [t.vcx + (x - W/2)/t.s, t.vcy + (y - H/2)/t.s], p = fromZ(z, ankkuri());
   S.ehdokas = { lat: p.lat, lon: p.lon, acc: 2.0, hajonta: 0.4, n: 0, aika: Date.now(), sim: true }; S.simuloi = false; S.tila = "tulos"; S.viesti = ""; paivita();
 });
+/* ---------- viheriön jakoviivojen säätö: vedä viivaa; tallentuu tälle griinille ---------- */
+function jakoTila(paalla) { JAKOMUOKKAUS = paalla; $("jakonappi").textContent = paalla ? "Valmis" : "Säädä viheriön jako"; $("jakonollaus").hidden = !paalla; cv.classList.toggle("muokkaus", paalla); S.simuloi = false; paivita(); }
+$("jakonappi").onclick = () => jakoTila(!JAKOMUOKKAUS);
+$("jakonollaus").onclick = () => { JAKO = jakoOletus(); jakoTallenna(); paivita(); };
+function kanvasPiste(ev) { const r = cv.getBoundingClientRect(); return [(ev.clientX-r.left)/r.width*W, (ev.clientY-r.top)/r.height*H]; }
+cv.addEventListener("pointerdown", ev => {
+  if (!JAKOMUOKKAUS || !RUUDUKKO) return; const [x, y] = kanvasPiste(ev), { a, b } = RUUDUKKO, raja = 40*K; let paras = null, pd = raja;
+  for (const i of [0, 1]) {
+    const vx = a[0] + JAKO.x[i]*(b[0]-a[0]), hy = a[1] + JAKO.y[i]*(b[1]-a[1]);
+    if (y > a[1]-raja && y < b[1]+raja && Math.abs(x-vx) < pd) { pd = Math.abs(x-vx); paras = { k: "x", i }; }
+    if (x > a[0]-raja && x < b[0]+raja && Math.abs(y-hy) < pd) { pd = Math.abs(y-hy); paras = { k: "y", i }; }
+  }
+  if (paras) { VETO = paras; cv.setPointerCapture(ev.pointerId); ev.preventDefault(); }
+});
+cv.addEventListener("pointermove", ev => {
+  if (!VETO || !RUUDUKKO) return; const [x, y] = kanvasPiste(ev), { a, b } = RUUDUKKO, v = VETO, ero = 0.12;
+  const f = v.k === "x" ? (x-a[0])/(b[0]-a[0]) : (y-a[1])/(b[1]-a[1]), arr = JAKO[v.k];
+  arr[v.i] = Math.max(v.i === 0 ? ero : arr[0]+ero, Math.min(v.i === 0 ? arr[1]-ero : 1-ero, f)); paivita();
+});
+function vetoLopeta() { if (VETO) { VETO = null; jakoTallenna(); } }
+cv.addEventListener("pointerup", vetoLopeta); cv.addEventListener("pointercancel", vetoLopeta);
 paivita();
 </script>
 </body>
